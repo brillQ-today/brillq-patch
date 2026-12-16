@@ -1,0 +1,17 @@
+# Changelog
+
+## 0.1.0
+
+First public release.
+
+- Parsers for unified diff, SEARCH/REPLACE blocks and `*** Begin Patch` blocks, tolerant of the usual damage in model output.
+- Five-tier matching (exact, trailing whitespace, typographic characters, indentation, similarity) with ambiguity rejection, anchors and line number hints.
+- Detection of changes that are already present.
+- Typographic quotes, spaces and other characters that a chat window put into added lines are restored to the plain ones the file uses, when the patch itself shows the damage.
+- All or nothing application per patch, atomic writes, path safety, preserved line endings, byte order mark and permissions.
+- Feedback text for the model and a JSON report.
+- `brillq-patch apply` and `brillq-patch check` commands.
+- Benchmark against `git apply` and GNU `patch` in `bench/`.
+- Agent Skill in `skills/brillq-patch`.
+- `brillq-patch demo`: a tour on built-in sample data that needs no setup, and an overview when the command is run without arguments.
+- Coloured output on terminals (switched off by `NO_COLOR`), one-line messages instead of tracebacks for wrong input, and `python -m brillq_patch` as a second way to start the tool.

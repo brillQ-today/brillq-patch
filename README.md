@@ -1,0 +1,190 @@
+<p align="center">
+  <img src="docs/banner.png" alt="brillQ Patch" width="100%">
+</p>
+
+<p align="center">
+  <b>Applies the patches models actually write. When in doubt, it changes nothing.</b>
+</p>
+
+<p align="center">
+  <img alt="Python 3.10 or newer" src="https://img.shields.io/badge/python-3.10%2B-3776AB?logo=python&logoColor=white">
+  <a href="LICENSE"><img alt="Licence: Apache 2.0" src="https://img.shields.io/badge/licence-Apache%202.0-D22128?logo=apache&logoColor=white"></a>
+  <img alt="No dependencies" src="https://img.shields.io/badge/dependencies-none-2EA043">
+  <img alt="Tested on Linux, macOS and Windows" src="https://img.shields.io/badge/tested%20on-Linux%20%C2%B7%20macOS%20%C2%B7%20Windows-0969DA?logo=githubactions&logoColor=white">
+  <img alt="damaged patches: 98.6% applied · 0 wrong" src="https://img.shields.io/badge/damaged%20patches-98.6%25%20applied%20%C2%B7%200%20wrong-1B9AAA">
+</p>
+
+<p align="center">
+  <a href="#-what-it-does">What it does</a> ·
+  <a href="#-quick-start">Quick start</a> ·
+  <a href="#-results">Results</a> ·
+  <a href="#-usage">Usage</a> ·
+  <a href="#-how-a-change-is-placed">How a change is placed</a>
+</p>
+
+<p align="center">
+  <sub>Python library and command line tool by <a href="https://brillq.today">brillQ</a></sub>
+</p>
+
+## 💡 In plain words
+
+Coding agents change files by sending patches: a description of which lines to remove and which to add. Models write those patches slightly wrong all the time. Line numbers are off, counts do not add up, a chat window turns straight quotes into curly ones, indentation shifts, and the patch arrives wrapped in Markdown with an explanation around it. Standard tools then either refuse the patch or, worse, apply it in the wrong place without saying so.
+
+brillQ Patch applies the patches models actually write. It finds each change by its content rather than by line numbers, and applies it only when it fits exactly one place in the file. When it cannot be sure, it changes nothing and tells the model, in plain words, what to send instead.
+
+On 2,700 damaged patches it applied 98.6% correctly and changed no file in the wrong way, where `git apply` applied 53.4% and changed 112 files in the wrong way (synthetic benchmark, see Results). Use it in any agent that edits files from model output.
+
+## ✨ What it does
+
+- 🧾 **Three formats, as models write them.** Unified diffs, SEARCH/REPLACE blocks and `*** Begin Patch` blocks, with or without file headers, line counts, Markdown fences or prose around them.
+- 🎯 **One place or nothing.** Each change is located by its content, from exact comparison down to careful similarity, and applied only when exactly one place in the file fits.
+- 🩹 **Damage repaired, meaning kept.** Wrong line numbers and counts, missing leading spaces, trailing whitespace, curly quotes, shifted indentation and typos in context lines are tolerated, and curly quotes that a chat window put into new code are turned back into the plain ones the file uses.
+- 💬 **Feedback the model can act on.** A rejected change comes back with the reason and what to resend, for example the lines where the text to replace occurs twice.
+- 🛡️ **Safe writes.** All or nothing for each patch, atomic writes, paths kept inside the project, and line endings, byte order mark and file permissions preserved.
+- 📊 **Measured.** A benchmark of 2,700 damaged patches compares it with `git apply` and GNU patch; the script is in the repository.
+
+## 🚀 Quick start
+
+<p align="center">
+  <img src="docs/demo.gif" alt="brillq-patch demo: the command is typed, then its real output appears" width="100%">
+</p>
+
+```bash
+pip install brillq-patch
+brillq-patch demo
+```
+
+That is all it takes to see it work. The demo runs in about a second on built-in sample data, with no API key, no network and no configuration, and the animation above shows its real output. It also runs `git apply` and GNU patch on the same input when they are installed. If the command is not found, `python -m brillq_patch demo` does the same.
+
+## 📊 Results
+
+2,700 damaged patches made from real Python standard library files (18 kinds of damage, 150 cases each, random seed 4242, chosen after the last change to the code). Each cell: correct / rejected / **wrong** (file changed, but not as intended).
+
+| Damage | brillQ Patch | git apply | GNU patch |
+|---|---|---|---|
+| none | 150 / 0 / 0 | 150 / 0 / 0 | 150 / 0 / 0 |
+| wrong line numbers | 149 / 1 / 0 | 147 / 2 / **1** | 149 / 0 / **1** |
+| no counts in @@ lines | 147 / 3 / 0 | 0 / 150 / 0 | 0 / 150 / 0 |
+| wrong counts | 150 / 0 / 0 | 150 / 0 / 0 | 75 / 75 / 0 |
+| Markdown fence and prose | 150 / 0 / 0 | 150 / 0 / 0 | 150 / 0 / 0 |
+| missing file headers | 150 / 0 / 0 | 0 / 150 / 0 | 150 / 0 / 0 |
+| context lines without leading space | 148 / 2 / 0 | 127 / 23 / 0 | 1 / 149 / 0 |
+| trailing whitespace | 150 / 0 / 0 | 7 / 143 / 0 | 48 / 102 / 0 |
+| typographic quotes in context lines | 150 / 0 / 0 | 20 / 130 / 0 | 82 / 68 / 0 |
+| indentation shifted | 150 / 0 / 0 | 43 / 0 / **107** | 0 / 149 / **1** |
+| typo in a context line | 150 / 0 / 0 | 24 / 126 / 0 | 97 / 53 / 0 |
+| file changed since the diff | 150 / 0 / 0 | 150 / 0 / 0 | 150 / 0 / 0 |
+| duplicated block | 150 / 0 / 0 | 150 / 0 / 0 | 150 / 0 / 0 |
+| duplicated block and wrong line numbers | 117 / 33 / 0 | 144 / 2 / **4** | 146 / 0 / **4** |
+| similar block and a typo | 150 / 0 / 0 | 30 / 120 / 0 | 90 / 60 / 0 |
+| CRLF patch for an LF file | 150 / 0 / 0 | 150 / 0 / 0 | 150 / 0 / 0 |
+| no trailing context and counts one line short | 150 / 0 / 0 | 0 / 150 / 0 | 0 / 150 / 0 |
+| typographic quotes in every line, added lines too | 150 / 0 / 0 | 0 / 150 / 0 | 0 / 150 / 0 |
+| **all** | **2,661 / 39 / 0** | **1,442 / 1,146 / 112** | **1,588 / 1,106 / 6** |
+
+brillQ Patch applied 98.6% of the patches correctly and never changed a file in a way other than intended. `git apply` (run with `--recount --ignore-whitespace`) applied 53.4% and silently damaged 112 files; GNU `patch` (default fuzz) applied 58.8% and damaged 6. Of the 39 patches brillQ Patch refused, 37 fit more than one place in the file while their line numbers were wrong or missing, so the patch alone does not prove which place was meant; the other tools guess there and are sometimes wrong. The remaining 2 had lost the leading space of their context lines and could not be located with certainty. Reproduce with `python bench/run_bench.py --seed 4242`.
+
+## 📦 Install
+
+```bash
+pip install brillq-patch
+```
+
+Python 3.10 or newer, no dependencies.
+
+Run `brillq-patch` without arguments for an overview and `brillq-patch --help` for every option. Output is coloured on a terminal (set `NO_COLOR=1` to switch that off). Wrong input gets a one-line message and exit code 2, not a traceback.
+
+## 📖 Usage
+
+Command line:
+
+```bash
+brillq-patch check change.diff --root .     # report only, writes nothing
+brillq-patch apply change.diff --root .     # apply all changes or none
+cat change.diff | brillq-patch apply --json # read stdin, print a JSON report
+```
+
+Exit code 0 means every change was applied or was already present, 1 means at least one change was rejected (and nothing was written), 2 means the input holds no patch.
+
+Python:
+
+```python
+from brillq_patch import apply_to_dir, apply_to_text
+
+result = apply_to_dir("path/to/project", model_output)
+if not result.ok:
+    send_back_to_model(result.feedback())
+
+new = apply_to_text(old_text, model_output)   # one file in memory
+print(new.status, new.text)
+```
+
+## 💬 What the model gets back
+
+```text
+1 of 1 file(s) rejected. No file was changed, because the patch is applied all or nothing.
+src/report.py: rejected.
+  change 2 of 3 was not applied: the lines to replace were not found.
+    Closest match starts at line 41 (similarity 0.83).
+    expected: total = sum(values)
+    in file:  total = sum(v for v in values if v is not None)
+    Copy the lines to replace exactly from the current file, include two or three unchanged lines around the change, and send this change again.
+```
+
+Ambiguous changes list every place they fit and ask for more context. Changes already present in the file are reported as such instead of failing, so an agent can safely retry.
+
+## 🧾 Formats
+
+**Unified diff**, from `git diff` or from a model. Tolerated: wrong or missing counts, bare `@@` lines, file headers with timestamps, missing file headers (use `--path`), Markdown fences, prose before and after, context lines without the leading space, CRLF, `\ No newline at end of file`, git headers for new, deleted and renamed files.
+
+**SEARCH/REPLACE blocks**:
+
+```text
+src/app.py
+<<<<<<< SEARCH
+    return 1
+=======
+    return 2
+>>>>>>> REPLACE
+```
+
+Blocks for one file are applied in order, each to the result of the previous one. An empty SEARCH block creates a new file.
+
+**`*** Begin Patch`** blocks with `*** Update File:`, `*** Add File:`, `*** Delete File:`, `*** Move to:`, `@@ anchor` lines (for example `@@ class Report`) and `*** End of File`.
+
+## 🎯 How a change is placed
+
+Each change is located by its content. The search goes through five tiers and stops at the first one that finds it:
+
+1. exact text;
+2. trailing whitespace ignored;
+3. typographic quotes, dashes and spaces read as their ASCII forms;
+4. indentation ignored, then the file's indentation is applied to the new lines;
+5. similarity of at least 0.9 on average, with stricter rules for lines being removed.
+
+If a tier finds the change in several places, an anchor line, the end of file marker or the line number from the `@@` header may decide, but only when one place is clearly closest. Otherwise the change is rejected as ambiguous. Changes in one file must not overlap and are applied together or not at all.
+
+Patches that passed through a chat window often arrive with curled quotes, long dashes and non-breaking spaces in every line, the new lines included. When the patch shows such a character where the file has the plain one, the same kind of character is restored in the lines being added, so `print(“hello”)` does not end up in your code. Curled quotes and non-breaking spaces that the file uses nowhere are restored as well, unless the change is exactly about them (the plain line is replaced by its typographic version) or the patch's own plain quotes show that it arrived intact. Every restoration is reported with the change.
+
+File safety: paths are resolved inside the project root (no `..`, no absolute paths outside it, no escape through symbolic links, nothing inside `.git` unless allowed). Writes go through a temporary file and an atomic rename. Line endings, a UTF-8 byte order mark, the final newline and file permissions are kept. Binary and non UTF-8 files are refused.
+
+## 🤖 Agent Skill
+
+`skills/brillq-patch/SKILL.md` teaches an agent to check a patch first, apply it, and act on the feedback. Copy the folder into your agent's skills directory.
+
+## ⚠️ Limitations
+
+- Text files in UTF-8 only.
+- A change that only adds lines and has no unchanged lines around it is placed only with an anchor, at the end of file marker, in an empty file, or with `--trust-line-numbers`.
+- Writes across several files are prepared first and then renamed one by one; a failure of the operating system between two renames can leave the first files changed.
+
+## 📄 Licence
+
+Apache License 2.0. Copyright 2026 brillQ sp. z o.o.
+
+Contact: hello@brillq.today
+
+## 🔗 Links
+
+- [brillq.today](https://brillq.today)
+- [PyPI](https://pypi.org/project/brillq-patch/)

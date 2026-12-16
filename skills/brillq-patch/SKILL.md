@@ -1,0 +1,45 @@
+---
+name: brillq-patch
+description: Apply code edits to files safely with the brillq-patch command. Use when a unified diff, SEARCH/REPLACE blocks or a *** Begin Patch block must be written to a project, when git apply or patch rejects a diff, or when an edit should be checked before any file changes.
+license: Apache-2.0
+compatibility: Requires Python 3.10+ and the brillq-patch package (pip install brillq-patch).
+---
+
+# Applying edits with brillq-patch
+
+brillq-patch applies an edit only when every change fits exactly one place in the current files. Otherwise it writes nothing and explains what to fix.
+
+## Steps
+
+1. Write the edit to a file, for example `change.diff`. Any of these formats works: unified diff, SEARCH/REPLACE blocks with the file path on the line above `<<<<<<< SEARCH`, or a `*** Begin Patch` block.
+2. Check it without writing:
+   ```bash
+   brillq-patch check change.diff --root .
+   ```
+3. If the check passes, apply it:
+   ```bash
+   brillq-patch apply change.diff --root .
+   ```
+4. If a change is rejected, read the message for that change and resend only that change:
+   - "not found": copy the lines to replace exactly from the file as it is now. Read the file again if it may have changed.
+   - "occur N times" or "similar to more than one place": add two or three unchanged lines before or after the change so it fits one place.
+   - "only adds lines": include the unchanged lines just above the insertion point.
+   - "already present": nothing to do, the file already contains the change.
+5. Use `--json` when a program reads the result. Exit code 0: applied or already present. 1: rejected, nothing written. 2: no patch found.
+
+## Writing edits that apply on the first try
+
+- Copy unchanged and removed lines from the current file, not from memory.
+- Give two or three unchanged lines around every change.
+- Prefer one change per place; do not overlap changes.
+- For a new file use `--- /dev/null` and `+++ b/path`, or `*** Add File: path`.
+- Line numbers in `@@` headers are optional. They only help to choose between identical places.
+
+## Python
+
+```python
+from brillq_patch import apply_to_dir
+
+result = apply_to_dir(".", edit_text)
+print(result.feedback())
+```
