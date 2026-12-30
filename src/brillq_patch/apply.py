@@ -292,6 +292,20 @@ def _trimmed(hunk: Hunk) -> Hunk | None:
     return replace(hunk, ops=ops)
 
 
+def _without_blank_edges(hunk: Hunk) -> Iterable[Hunk]:
+    """The hunk without the blank unchanged lines it ends with, then also without those it starts with.
+
+    Models round a change off with a blank line that the file does not have there.
+    """
+    blank = [op.kind == " " and not op.text.strip() for op in hunk.ops]
+    if all(blank):
+        return
+    start, end = blank.index(False), len(blank) - blank[::-1].index(False)
+    for ops in dict.fromkeys((hunk.ops[:end], hunk.ops[start:end])):
+        if len(ops) < len(hunk.ops) and any(op.kind != "+" and op.text.strip() for op in ops):
+            yield replace(hunk, ops=ops)
+
+
 def _applied_nearer(index: FileIndex, hunk: Hunk, match: Match, options: Options) -> Match | None:
     """The result of the hunk at the place its line number names, when the lines it
     replaces were found only somewhere else: a twin of the place that was changed before."""
@@ -336,6 +350,15 @@ def _place(index: FileIndex, hunk: Hunk, number: int, options: Options) -> _Plac
                 result = retry
                 note = f"ignored {hunk.trailing_assumed} trailing line(s) without a diff prefix"
                 hunk = shorter
+    if isinstance(result, Miss) and result.reason == "not_found":
+        for shorter in _without_blank_edges(hunk):
+            retry = locate(index, shorter, options)
+            if isinstance(retry, Match):
+                result = retry
+                note = (f"ignored {len(hunk.ops) - len(shorter.ops)} blank unchanged line(s) at the "
+                        "edge of the change, which the file does not have")
+                hunk = shorter
+                break
     present: Match | None = None
     if options.detect_already_applied and hunk.changes:
         if isinstance(result, Match):

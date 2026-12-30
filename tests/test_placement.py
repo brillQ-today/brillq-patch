@@ -316,3 +316,19 @@ def test_lines_added_twice_between_the_same_lines_are_refused():
     refused(text, "@@\n a\n b\n+x\n@@\n b\n+y\n c\n d\n", Reason.AMBIGUOUS)
     meeting = apply_to_text(text, "@@\n a\n b\n+x\n@@\n+y\n c\n d\n")
     assert meeting.text == "a\nb\nx\ny\nc\nd\n"
+
+
+def test_blank_unchanged_lines_at_the_edges_need_not_stand_in_the_file():
+    text = "def f():\n    a = 1\n    return a\ndef g():\n    pass\n"
+    patch = "@@ -1,5 +1,5 @@\n \n def f():\n-    a = 1\n+    a = 2\n     return a\n \n"
+    result = apply_to_text(text, patch)
+    assert result.text == text.replace("a = 1", "a = 2")
+    assert "2 blank unchanged line(s)" in result.hunks[0].message
+    at_end = apply_to_text(text, "@@ -4,3 +4,4 @@\n def g():\n     pass\n+    return\n \n")
+    assert at_end.text == text + "    return\n"
+    assert apply_to_text(at_end.text, "@@ -4,3 +4,4 @@\n def g():\n     pass\n+    return\n \n").text == at_end.text
+
+
+def test_blank_edges_do_not_hide_that_nothing_else_shows_the_place():
+    refused("a\nb\n", "@@ -1,2 +1,3 @@\n \n+x\n \n", Reason.NOT_FOUND)
+    refused("a\nb\na\nb\n", "@@ -9,3 +9,3 @@\n \n-a\n+x\n b\n \n", Reason.NOT_FOUND)
