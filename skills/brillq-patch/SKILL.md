@@ -43,3 +43,13 @@ from brillq_patch import apply_to_dir
 result = apply_to_dir(".", edit_text)
 print(result.feedback())
 ```
+
+## Show the result to a person
+
+Save it as a page with a picture on top, one file that works offline, and give the person its path:
+
+```bash
+brillq-patch check change.diff --root . --report change.html
+```
+
+A name ending in `.svg` saves the picture alone.

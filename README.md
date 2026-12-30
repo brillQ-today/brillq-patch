@@ -1,30 +1,88 @@
 <p align="center">
-  <img src="docs/banner.png" alt="brillQ Patch" width="100%">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/result-dark.svg">
+    <img src="docs/result-light.svg" alt="A change that fits two places in the file: both are marked, and nothing is written" width="100%">
+  </picture>
+</p>
+
+<h1 align="center">brillQ Patch</h1>
+
+<p align="center"><b>Applies the patches models actually write. When in doubt, it changes nothing.</b></p>
+
+<p align="center">
+  <img alt="Python 3.10 or newer" src="https://img.shields.io/badge/python-3.10%2B-C9971C?style=flat-square&labelColor=2A2F35&logo=python&logoColor=white">
+  <img alt="No dependencies" src="https://img.shields.io/badge/dependencies-none-C9971C?style=flat-square&labelColor=2A2F35">
+  <img alt="Tested on Linux, macOS and Windows" src="https://img.shields.io/badge/tested%20on-Linux%20%C2%B7%20macOS%20%C2%B7%20Windows-C9971C?style=flat-square&labelColor=2A2F35">
+  <img alt="damaged patches: 99.2% applied · 1 of 2,700 wrong" src="https://img.shields.io/badge/damaged%20patches-99.2%25%20applied%20%C2%B7%201%20of%202%2C700%20wrong-C9971C?style=flat-square&labelColor=2A2F35">
+  <a href="LICENSE"><img alt="Licence: Apache 2.0" src="https://img.shields.io/badge/licence-Apache%202.0-C9971C?style=flat-square&labelColor=2A2F35"></a>
 </p>
 
 <p align="center">
-  <b>Applies the patches models actually write. When in doubt, it changes nothing.</b>
-</p>
-
-<p align="center">
-  <img alt="Python 3.10 or newer" src="https://img.shields.io/badge/python-3.10%2B-3776AB?logo=python&logoColor=white">
-  <a href="LICENSE"><img alt="Licence: Apache 2.0" src="https://img.shields.io/badge/licence-Apache%202.0-D22128?logo=apache&logoColor=white"></a>
-  <img alt="No dependencies" src="https://img.shields.io/badge/dependencies-none-2EA043">
-  <img alt="Tested on Linux, macOS and Windows" src="https://img.shields.io/badge/tested%20on-Linux%20%C2%B7%20macOS%20%C2%B7%20Windows-0969DA?logo=githubactions&logoColor=white">
-  <img alt="damaged patches: 99.2% applied · 1 of 2,700 wrong" src="https://img.shields.io/badge/damaged%20patches-99.2%25%20applied%20%C2%B7%201%20of%202%2C700%20wrong-1B9AAA">
-</p>
-
-<p align="center">
-  <a href="#-what-it-does">What it does</a> ·
   <a href="#-quick-start">Quick start</a> ·
-  <a href="#-results">Results</a> ·
+  <a href="#-every-result-is-a-picture">Pictures and reports</a> ·
+  <a href="#-side-by-side">Side by side</a> ·
   <a href="#-usage">Usage</a> ·
-  <a href="#-how-a-change-is-placed">How a change is placed</a>
+  <a href="#-the-brillq-family">The brillQ family</a>
 </p>
 
+<table>
+  <tr>
+    <td width="50%" valign="top"><b>🎯 One place or nothing</b><br>Changes are found by their content and applied only where exactly one place fits.</td>
+    <td width="50%" valign="top"><b>🩹 Repairs what models get wrong</b><br>Wrong line numbers, missing counts, curled quotes, shifted indentation, prose around the patch.</td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top"><b>💬 Tells the model what to resend</b><br>A refused change comes back with the reason and the lines in question.</td>
+    <td width="50%" valign="top"><b>🧾 Three formats</b><br>Unified diffs, SEARCH/REPLACE blocks and <code>*** Begin Patch</code>.</td>
+  </tr>
+</table>
+
+## 🚀 Quick start
+
+```bash
+pip install brillq-patch
+brillq-patch demo
+```
+
 <p align="center">
-  <sub>Python library and command line tool by <a href="https://brillq.today">brillQ</a></sub>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/demo-dark.svg">
+    <img src="docs/demo-light.svg" alt="brillq-patch demo: the command is typed, then its real output appears" width="100%">
+  </picture>
 </p>
+
+The demo runs in about a second on built-in sample data, with no API key, no network and no configuration, and the animation shows its real output. It also runs `git apply` and GNU patch on the same input when they are installed. If the command is not found, `python -m brillq_patch demo` does the same.
+
+## 🎨 Every result is a picture
+
+`--report FILE` saves the result as a page you can send to anyone: the animated picture first, then the details in tables. It is one file that works offline, runs no scripts, loads nothing and follows the light or dark setting of the reader. A name ending in `.svg` saves the picture alone, ready for a README or a pull request.
+
+```bash
+brillq-patch check change.diff --root . --report change.html
+brillq-patch demo --report demo.html
+```
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/more-dark.svg">
+    <img src="docs/more-light.svg" alt="A damaged patch from a chat window: line numbers 35 off, no counts, curled quotes. Both changes land where they belong." width="100%">
+  </picture>
+</p>
+
+<p align="center"><sub>A damaged patch from a chat window: line numbers 35 off, no counts, curled quotes. Both changes land where they belong. Both pictures on this page are drawn by the tool from a real result.</sub></p>
+
+## 🆚 Side by side
+
+| | git apply | GNU patch | brillQ Patch |
+|---|:---:|:---:|:---:|
+| 2,700 damaged patches applied correctly | 53.4% | 59.6% | **99.2%** |
+| Files changed in the wrong way | 95 | 7 | **1** |
+| Reads SEARCH/REPLACE and `*** Begin Patch` | — | — | ✅ |
+| Restores curled quotes in added lines | — | — | ✅ |
+| Refuses when two places fit | — | — | ✅ |
+| Says what to send instead | — | — | ✅ |
+| All files or none | ✅ | — | ✅ |
+
+The figures come from the benchmark in [Results](#-results).
 
 ## 💡 In plain words
 
@@ -42,19 +100,6 @@ On 2,700 damaged patches it applied 99.2% correctly and changed 1 file in the wr
 - 💬 **Feedback the model can act on.** A rejected change comes back with the reason and what to resend, for example the lines where the text to replace occurs twice.
 - 🛡️ **Safe writes.** All or nothing for each patch, atomic writes, paths kept inside the project, and line endings, byte order mark and file permissions preserved.
 - 📊 **Measured.** A benchmark of 2,700 damaged patches compares it with `git apply` and GNU patch; the script is in the repository.
-
-## 🚀 Quick start
-
-<p align="center">
-  <img src="docs/demo.gif" alt="brillq-patch demo: the command is typed, then its real output appears" width="100%">
-</p>
-
-```bash
-pip install brillq-patch
-brillq-patch demo
-```
-
-That is all it takes to see it work. The demo runs in about a second on built-in sample data, with no API key, no network and no configuration, and the animation above shows its real output. It also runs `git apply` and GNU patch on the same input when they are installed. If the command is not found, `python -m brillq_patch demo` does the same.
 
 ## 📊 Results
 
@@ -115,8 +160,8 @@ result = apply_to_dir("path/to/project", model_output)
 if not result.ok:
     send_back_to_model(result.feedback())
 
-new = apply_to_text(old_text, model_output)   # one file in memory
-print(new.status, new.text)
+edited = apply_to_text(old_text, model_output)   # one file in memory
+print(edited.status, edited.text)
 ```
 
 ## 💬 What the model gets back
@@ -180,9 +225,26 @@ File safety: paths are resolved inside the project root (no `..`, no absolute pa
 - Writes across several files are prepared first and then renamed one by one. An error on the way puts the originals back; only a killed process or a power failure between two renames can leave the first files changed.
 - File copies, binary changes and merge diffs (`@@@`) are refused, and changes of the file mode are reported but not made.
 
+## 🧰 The brillQ family
+
+Ten small tools for people who build with AI agents. Each works on its own, has no dependencies and shows its result as a picture.
+
+| | |
+|---|---|
+| [brillQ Playbook](https://github.com/brillQ824/brillq-playbook) | ten skills that teach coding agents to build agent systems |
+| [brillQ Probe](https://github.com/brillQ824/brillq-probe) | an MCP server seen the way an agent sees it |
+| [brillQ Schema](https://github.com/brillQ824/brillq-schema) | one JSON Schema for every model provider |
+| [brillQ Digest](https://github.com/brillQ824/brillq-digest) | tables and time series in a few hundred tokens |
+| **brillQ Patch** | applies the patches models actually write |
+| [brillQ Flow](https://github.com/brillQ824/brillq-flow) | stops prompt injection at the tool call |
+| [brillQ Ledger](https://github.com/brillQ824/brillq-ledger) | approvals, exactly-once actions and budgets |
+| [brillQ Fuse](https://github.com/brillQ824/brillq-fuse) | a circuit breaker for runs that loop or overspend |
+| [brillQ Signal](https://github.com/brillQ824/brillq-signal) | checks agent traces against the OpenTelemetry conventions |
+| [brillQ Culprit](https://github.com/brillQ824/brillq-culprit) | finds the step that broke a failed run |
+
 ## 📄 Licence
 
-Apache License 2.0. Copyright 2026 brillQ sp. z o.o.
+Apache License 2.0. Copyright 2026 brillQ sp. z o.o. The fonts in the reports (Poppins, Caveat, JetBrains Mono) are under the SIL Open Font License 1.1.
 
 Contact: hello@brillq.today
 
