@@ -56,7 +56,9 @@ def _file_lines(item: FileResult, written: bool = True) -> list[str]:
         applied = sum(1 for h in item.hunks if h.status is Status.APPLIED)
         extra = f", {applied} change(s)" if item.hunks else ""
         verb = "applied" if written else "fits, not written"
-        return [f"{name}: {verb} ({item.kind}{extra})."]
+        notes = [f"  change {h.index} of {len(item.hunks)}: {h.message}." for h in item.hunks
+                 if h.status is Status.APPLIED and h.message]
+        return [f"{name}: {verb} ({item.kind}{extra}).", *notes]
     if item.status is Status.ALREADY_APPLIED:
         return [f"{name}: already up to date, nothing to do."]
     lines = [f"{name}: rejected."]

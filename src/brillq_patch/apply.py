@@ -23,7 +23,7 @@ from .model import (
     Reason,
     Status,
 )
-from .normalize import TIERS, character_class, exact, restore_plain, rstrip
+from .normalize import TIERS, character_class, exact, indent, restore_plain, rstrip
 from .parse import parse_patch
 
 DEFAULT = Options()
@@ -314,6 +314,22 @@ def _without_blank_edges(hunk: Hunk) -> Iterable[tuple[Hunk, str]]:
                 yield replace(whole, ops=ops), note
 
 
+def _left_as_is(hunk: Hunk, window: list[str], start: int) -> str:
+    """A note about unchanged lines that read differently in the file, or an empty string.
+
+    A model may change a line and still show it as unchanged. The file keeps its own line,
+    and whoever sent the patch has to know that.
+    """
+    shown = [op for op in hunk.ops if op.kind != "+"]
+    kept = [str(number) for number, (op, line) in enumerate(zip(shown, window), start + 1)
+            if op.kind == " " and indent(op.text) != indent(line)]
+    if not kept:
+        return ""
+    if len(kept) == 1:
+        return f"left line {kept[0]} as it is, although the patch shows it differently"
+    return f"left lines {', '.join(kept)} as they are, although the patch shows them differently"
+
+
 def _applied_nearer(index: FileIndex, hunk: Hunk, match: Match, options: Options) -> Match | None:
     """The result of the hunk at the place its line number names, when the lines it
     replaces were found only somewhere else: a twin of the place that was changed before."""
@@ -403,9 +419,9 @@ def _place(index: FileIndex, hunk: Hunk, number: int, options: Options, among: b
     at_end = result.start + result.length == len(index.lines)
     window = index.lines[result.start : result.start + result.length]
     change, restored = _change(hunk, window, result, index)
+    notes = [note, _left_as_is(hunk, window, result.start) if result.strategy.startswith("fuzzy") else ""]
     if restored:
-        extra = f"plain characters restored in {restored} added line(s) (the patch arrived with typographic ones)"
-        note = f"{note}; {extra}" if note else extra
+        notes.append(f"plain characters restored in {restored} added line(s) (the patch arrived with typographic ones)")
     if _same_lines(change.put_into(window, result.start), window):
         return _Placed(HunkResult(number, Status.ALREADY_APPLIED, header, strategy=result.strategy,
                                   line=result.start + 1,
@@ -413,7 +429,7 @@ def _place(index: FileIndex, hunk: Hunk, number: int, options: Options, among: b
                        at_end=at_end)
     return _Placed(
         HunkResult(number, Status.APPLIED, header, strategy=result.strategy,
-                   line=result.start + 1, message=note),
+                   line=result.start + 1, message="; ".join(filter(None, notes))),
         change,
         at_end,
     )

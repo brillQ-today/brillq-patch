@@ -194,6 +194,19 @@ def test_typos_in_unchanged_lines_are_tolerated():
     assert apply_to_text(text, patch).text == text.replace("    write(co, ',')\n", "    stop()\n")
 
 
+def test_unchanged_lines_that_read_differently_in_the_file_are_named():
+    text = "def year(date):\n    if date is None:\n        return 0\n    return date.year\n"
+    patch = (
+        "@@ -1,4 +1,4 @@\n def year(date):\n-    if date is None:\n+    if not date:\n"
+        "         return 0\n     return '%04d' % date.year\n"
+    )
+    result = apply_to_text(text, patch)
+    assert result.text == text.replace("date is None", "not date")
+    assert result.hunks[0].message == "left line 4 as it is, although the patch shows it differently"
+    more = apply_to_text(text, patch.replace("return 0", "return  0;"))
+    assert more.hunks[0].message == "left lines 3, 4 as they are, although the patch shows them differently"
+
+
 def test_dropped_prefix_of_a_bullet_is_not_a_removal():
     text = "- first item of the list\nplain second line here\n"
     patch = "@@\n- first item of the list\n-plain second lin here\n+x\n"

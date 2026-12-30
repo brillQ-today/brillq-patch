@@ -50,6 +50,17 @@ def test_partial_writes_successful_files(project):
     assert (project / "README.md").read_text(encoding="utf-8") == "# Demo\n"
 
 
+def test_feedback_says_what_was_left_as_it_is(project):
+    (project / "date.py").write_text("def year(date):\n    if date is None:\n        return 0\n    return date.year\n")
+    patch = (
+        "--- a/date.py\n+++ b/date.py\n@@ -1,4 +1,4 @@\n def year(date):\n-    if date is None:\n+    if not date:\n"
+        "         return 0\n     return '%04d' % date.year\n"
+    )
+    text = apply_to_dir(project, patch).feedback()
+    assert "date.py: applied (update, 1 change(s))." in text
+    assert "change 1 of 1: left line 4 as it is, although the patch shows it differently." in text
+
+
 def test_dry_run_writes_nothing(project):
     patch = "--- a/README.md\n+++ b/README.md\n@@\n-# Demo\n+# Demo 2\n"
     result = apply_to_dir(project, patch, dry_run=True)
