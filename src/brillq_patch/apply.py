@@ -132,23 +132,76 @@ def _restore_characters(hunk: Hunk, window: list[str], added: list[str | None],
     return restored, changed
 
 
-def _render(hunk: Hunk, window: list[str], match: Match, index: FileIndex) -> tuple[list[str], int]:
+@dataclass
+class _Piece:
+    """Lines that go out of the file at one place, and the lines that take their place."""
+
+    start: int
+    removed: int
+    added: list[str]
+
+
+@dataclass
+class _Change:
+    """What a hunk does to the file: the lines it shows, from ``start`` on, and its pieces."""
+
+    start: int
+    length: int
+    pieces: list[_Piece]
+
+    def spots(self, piece: _Piece) -> list[int]:
+        """The spots a piece alters.
+
+        Line n is spot 4n. Lines added between two lines the hunk shows are at the spot
+        before the next line; next to only one shown line they stay on its side, so that
+        hunks that meet there keep their order.
+        """
+        if piece.removed:
+            return [4 * line for line in range(piece.start, piece.start + piece.removed)]
+        after_shown = piece.start > self.start
+        before_shown = piece.start < self.start + self.length
+        return [4 * piece.start - 2 + (before_shown - after_shown)]
+
+    @property
+    def altered(self) -> list[int]:
+        return [spot for piece in self.pieces for spot in self.spots(piece)]
+
+    @property
+    def shown(self) -> range:
+        """Every spot the hunk speaks about."""
+        spots = [*self.altered, *([4 * self.start, 4 * (self.start + self.length - 1)] if self.length else [])]
+        return range(min(spots), max(spots) + 1)
+
+    def put_into(self, lines: list[str], offset: int = 0) -> list[str]:
+        out = list(lines)
+        for piece in reversed(self.pieces):
+            out[piece.start - offset : piece.start - offset + piece.removed] = piece.added
+        return out
+
+
+def _change(hunk: Hunk, window: list[str], match: Match, index: FileIndex) -> tuple[_Change, int]:
     if match.reindent:
         added = reindent_ops(hunk, window)
     else:
         added = [op.text if op.kind == "+" else None for op in hunk.ops]
     added, restored = _restore_characters(hunk, window, added, index.lines)
-    out: list[str] = []
-    pos = 0
+    change = _Change(match.start, match.length, [])
+    pos = match.start
+    piece: _Piece | None = None
     for op, text in zip(hunk.ops, added):
         if op.kind == " ":
-            out.append(window[pos])
+            piece = None
             pos += 1
-        elif op.kind == "-":
+            continue
+        if piece is None:
+            piece = _Piece(pos, 0, [])
+            change.pieces.append(piece)
+        if op.kind == "-":
+            piece.removed += 1
             pos += 1
         else:
-            out.append((text if text is not None else op.text) + index.ending)
-    return out, restored
+            piece.added.append((text if text is not None else op.text) + index.ending)
+    return change, restored
 
 
 def _telling(ops: Iterable[Op]) -> bool:
@@ -260,7 +313,7 @@ class _Placed:
     """Outcome of one hunk, the lines it replaces if any, and whether it reaches the end of the file."""
 
     outcome: HunkResult
-    change: tuple[int, int, list[str]] | None = None
+    change: _Change | None = None
     at_end: bool = False
 
 
@@ -314,11 +367,11 @@ def _place(index: FileIndex, hunk: Hunk, number: int, options: Options) -> _Plac
                                   line=result.start + 1, message="the hunk contains no changes"))
     at_end = result.start + result.length == len(index.lines)
     window = index.lines[result.start : result.start + result.length]
-    rendered, restored = _render(hunk, window, result, index)
+    change, restored = _change(hunk, window, result, index)
     if restored:
         extra = f"plain characters restored in {restored} added line(s) (the patch arrived with typographic ones)"
         note = f"{note}; {extra}" if note else extra
-    if _same_lines(rendered, window):
+    if _same_lines(change.put_into(window, result.start), window):
         return _Placed(HunkResult(number, Status.ALREADY_APPLIED, header, strategy=result.strategy,
                                   line=result.start + 1,
                                   message="the change is already present in the file"),
@@ -326,9 +379,29 @@ def _place(index: FileIndex, hunk: Hunk, number: int, options: Options) -> _Plac
     return _Placed(
         HunkResult(number, Status.APPLIED, header, strategy=result.strategy,
                    line=result.start + 1, message=note),
-        (result.start, result.length, rendered),
+        change,
         at_end,
     )
+
+
+def _overlaps(changes: list[tuple[int, _Change]]) -> dict[int, tuple[int, _Change]]:
+    """The hunks that contradict an earlier one, each with that one.
+
+    Hunks may share unchanged lines. They contradict each other when one changes what the
+    other changes as well or shows as unchanged.
+    """
+    shown: dict[int, tuple[int, _Change]] = {}
+    altered: dict[int, tuple[int, _Change]] = {}
+    found: dict[int, tuple[int, _Change]] = {}
+    for number, change in changes:
+        rivals = [altered[spot] for spot in change.shown if spot in altered]
+        rivals += [shown[spot] for spot in change.altered if spot in shown]
+        if rivals:
+            found[number] = rivals[0]
+            continue
+        shown.update(dict.fromkeys(change.shown, (number, change)))
+        altered.update(dict.fromkeys(change.altered, (number, change)))
+    return found
 
 
 def apply_hunks(lines: list[str], edit: FileEdit, options: Options = DEFAULT) -> tuple[list[str], list[HunkResult]]:
@@ -350,36 +423,33 @@ def _apply_hunks(
             placed.outcome.claimed_line = hunk.old_start
             results.append(placed.outcome)
             if placed.change is not None:
-                start, length, rendered = placed.change
-                current = current[:start] + rendered + current[start + length :]
+                current = placed.change.put_into(current)
         if any(item.status is Status.REJECTED for item in results):
             return list(lines), results, False
         return current, results, False
 
     index = FileIndex(list(lines))
-    placements: list[tuple[int, int, list[str], int]] = []
+    changes: list[tuple[int, _Change]] = []
     for number, hunk in enumerate(edit.hunks, 1):
         placed = _place(index, hunk, number, options)
         placed.outcome.claimed_line = hunk.old_start
         results.append(placed.outcome)
         at_end = placed.at_end
         if placed.change is not None:
-            placements.append((*placed.change, number))
-    placements.sort(key=lambda item: (item[0], item[1], item[3]))
-    for earlier, later in itertools.pairwise(placements):
-        if earlier[0] + earlier[1] > later[0] or (earlier[0] == later[0] and earlier[1] == 0 == later[1]):
-            item = results[later[3] - 1]
-            results[later[3] - 1] = HunkResult(
-                item.index, Status.REJECTED, item.header, claimed_line=item.claimed_line, reason=Reason.AMBIGUOUS,
-                message=f"overlaps hunk {earlier[3]} (lines {earlier[0] + 1} to "
-                        f"{earlier[0] + max(earlier[1], 1)})",
-            )
+            changes.append((number, placed.change))
+    changes.sort(key=lambda item: (item[1].start, item[1].length, item[0]))
+    for number, (other, change) in _overlaps(changes).items():
+        item = results[number - 1]
+        results[number - 1] = HunkResult(
+            number, Status.REJECTED, item.header, claimed_line=item.claimed_line, reason=Reason.AMBIGUOUS,
+            message=f"overlaps hunk {other} (lines {change.start + 1} to "
+                    f"{change.start + max(change.length, 1)})",
+        )
     if any(item.status is Status.REJECTED for item in results):
         return list(lines), results, False
-    out = list(lines)
-    for start, length, rendered, _ in reversed(placements):
-        out[start : start + length] = rendered
-    return out, results, at_end
+    pieces = [(change.spots(piece)[0], piece) for _, change in changes for piece in change.pieces]
+    pieces.sort(key=lambda item: item[0])
+    return _Change(0, len(lines), [piece for _, piece in pieces]).put_into(lines), results, at_end
 
 
 def _status(results: list[HunkResult]) -> Status:

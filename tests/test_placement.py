@@ -284,3 +284,35 @@ def test_closest_match_names_the_right_line_in_a_large_file():
     closest = result.hunks[0].closest
     assert closest.line == 212
     assert closest.differences == [("value_211 = combine(item_211)", "value_211 = compute(item_211)")]
+
+
+def test_hunks_may_share_unchanged_lines():
+    text = "".join(f"line {i}\n" for i in range(1, 13))
+    patch = (
+        "@@ -1,7 +1,7 @@\n line 1\n line 2\n line 3\n-line 4\n+LINE 4\n line 5\n line 6\n line 7\n"
+        "@@ -5,7 +5,8 @@\n line 5\n line 6\n line 7\n-line 8\n+LINE 8\n+line 8b\n line 9\n line 10\n"
+        "@@ -9,3 +10,4 @@\n line 9\n line 10\n+line 10b\n line 11\n"
+    )
+    result = apply_to_text(text, patch)
+    assert result.ok
+    expected = text.replace("line 4\n", "LINE 4\n").replace("line 8\n", "LINE 8\nline 8b\n")
+    assert result.text == expected.replace("line 10\n", "line 10\nline 10b\n")
+
+
+@pytest.mark.parametrize("second", [
+    " line 4\n-line 5\n+E\n",       # line 4 is unchanged here and replaced there
+    "-line 4\n+four\n line 5\n",    # both replace line 4
+    "-line 3\n line 4\n line 5\n",  # line 3 is unchanged there and removed here
+])
+def test_hunks_that_contradict_each_other_are_refused(second):
+    text = "".join(f"line {i}\n" for i in range(1, 8))
+    message = refused(text, "@@\n line 3\n-line 4\n+D\n line 5\n@@\n" + second, Reason.AMBIGUOUS)
+    assert message.startswith("overlaps hunk ")
+
+
+def test_lines_added_twice_between_the_same_lines_are_refused():
+    text = "a\nb\nc\nd\n"
+    refused(text, "@@\n a\n b\n+x\n c\n@@\n b\n+y\n c\n d\n", Reason.AMBIGUOUS)
+    refused(text, "@@\n a\n b\n+x\n@@\n b\n+y\n c\n d\n", Reason.AMBIGUOUS)
+    meeting = apply_to_text(text, "@@\n a\n b\n+x\n@@\n+y\n c\n d\n")
+    assert meeting.text == "a\nb\nx\ny\nc\nd\n"
