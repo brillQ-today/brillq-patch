@@ -344,3 +344,15 @@ def test_hunk_that_changes_nothing_does_not_hold_up_the_others():
     refused(text, change + "@@ -7,2 +7,3 @@\n not\n there\n", Reason.NOT_FOUND)
     refused(text, change + "@@\n not\n there\n", Reason.NOT_FOUND)
     refused(text, "@@ -7,2 +7,2 @@\n not\n there\n", Reason.NOT_FOUND)
+
+
+def test_hunk_written_twice_is_carried_out_once():
+    text = "a\nb\nc\n"
+    hunk = "@@ -1,3 +1,4 @@\n a\n b\n+x\n c\n"
+    result = apply_to_text(text, hunk * 3)
+    assert result.text == "a\nb\nx\nc\n"
+    assert [item.message for item in result.hunks] == ["", "the hunk repeats hunk 1", "the hunk repeats hunk 1"]
+    assert apply_to_text(result.text, hunk * 3).status is Status.ALREADY_APPLIED
+    # The same lines with another number mean another place, and the file has only one.
+    refused(text, hunk + hunk.replace("-1,3 +1,4", "-40,3 +41,4"), Reason.AMBIGUOUS)
+    refused(text, hunk.replace(" c", " d") * 2, Reason.NOT_FOUND)

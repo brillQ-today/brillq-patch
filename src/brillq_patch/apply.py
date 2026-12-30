@@ -459,7 +459,15 @@ def _apply_hunks(
 
     index = FileIndex(list(lines))
     changes: list[tuple[int, _Change]] = []
+    first: dict[Hunk, int] = {}
     for number, hunk in enumerate(edit.hunks, 1):
+        if first.setdefault(hunk, number) != number:
+            # Models get stuck and write a hunk again and again; it asks for one change.
+            same = results[first[hunk] - 1]
+            results.append(replace(same, index=number) if same.status is Status.REJECTED else HunkResult(
+                number, Status.ALREADY_APPLIED, hunk.header, line=same.line,
+                message=f"the hunk repeats hunk {first[hunk]}"))
+            continue
         placed = _place(index, hunk, number, options, among)
         placed.outcome.claimed_line = hunk.old_start
         results.append(placed.outcome)
