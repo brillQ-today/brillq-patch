@@ -201,6 +201,8 @@ def _change(hunk: Hunk, window: list[str], match: Match, index: FileIndex) -> tu
             pos += 1
         else:
             piece.added.append((text if text is not None else op.text) + index.ending)
+    if match.strategy == "empty_file" and piece is not None:
+        piece.removed = match.length  # a file of blank lines counts as empty, so they make room
     return change, restored
 
 
@@ -488,7 +490,7 @@ def _apply_hunks(
             # Models get stuck and write a hunk again and again; it asks for one change.
             same = results[first[hunk] - 1]
             results.append(replace(same, index=number) if same.status is Status.REJECTED else HunkResult(
-                number, Status.ALREADY_APPLIED, hunk.header, line=same.line,
+                number, Status.ALREADY_APPLIED, hunk.header, line=same.line, claimed_line=hunk.old_start,
                 message=f"the hunk repeats hunk {first[hunk]}"))
             continue
         placed = _place(index, hunk, number, options, among)
