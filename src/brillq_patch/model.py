@@ -142,6 +142,7 @@ class HunkResult:
     header: str = ""
     strategy: str | None = None
     line: int | None = None
+    claimed_line: int | None = None  # the line number written in the patch, right or wrong
     reason: Reason | None = None
     message: str = ""
     candidates: tuple[int, ...] = ()
@@ -157,6 +158,8 @@ class HunkResult:
             data["strategy"] = self.strategy
         if self.line is not None:
             data["line"] = self.line
+        if self.claimed_line is not None:
+            data["claimed_line"] = self.claimed_line
         if self.reason:
             data["reason"] = self.reason.value
         if self.message:

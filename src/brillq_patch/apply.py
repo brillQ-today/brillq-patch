@@ -347,6 +347,7 @@ def _apply_hunks(
         current = list(lines)
         for number, hunk in enumerate(edit.hunks, 1):
             placed = _place(FileIndex(current), hunk, number, options)
+            placed.outcome.claimed_line = hunk.old_start
             results.append(placed.outcome)
             if placed.change is not None:
                 start, length, rendered = placed.change
@@ -359,6 +360,7 @@ def _apply_hunks(
     placements: list[tuple[int, int, list[str], int]] = []
     for number, hunk in enumerate(edit.hunks, 1):
         placed = _place(index, hunk, number, options)
+        placed.outcome.claimed_line = hunk.old_start
         results.append(placed.outcome)
         at_end = placed.at_end
         if placed.change is not None:
@@ -368,7 +370,7 @@ def _apply_hunks(
         if earlier[0] + earlier[1] > later[0] or (earlier[0] == later[0] and earlier[1] == 0 == later[1]):
             item = results[later[3] - 1]
             results[later[3] - 1] = HunkResult(
-                item.index, Status.REJECTED, item.header, reason=Reason.AMBIGUOUS,
+                item.index, Status.REJECTED, item.header, claimed_line=item.claimed_line, reason=Reason.AMBIGUOUS,
                 message=f"overlaps hunk {earlier[3]} (lines {earlier[0] + 1} to "
                         f"{earlier[0] + max(earlier[1], 1)})",
             )

@@ -3,19 +3,10 @@
 from __future__ import annotations
 
 import difflib
-import re
 from collections.abc import Mapping
 
 from ._stage import Stage, cell, fit, grid, listing, page, section
 from .model import FileResult, HunkResult, PatchResult, Status
-
-_CLAIM = re.compile(r"@@ -(\d+)")
-
-
-def _claimed(hunk: HunkResult) -> int | None:
-    """The line number the model wrote in the header of the change."""
-    found = _CLAIM.match(hunk.header)
-    return int(found.group(1)) if found else None
 
 
 def _story(hunk: HunkResult) -> str:
@@ -25,9 +16,8 @@ def _story(hunk: HunkResult) -> str:
         return (hunk.reason.value if hunk.reason else "does not fit").replace("_", " ").replace("-", " ")
     if hunk.status is not Status.APPLIED:
         return "was already there"
-    claimed = _claimed(hunk)
-    if claimed is not None and hunk.line is not None and claimed != hunk.line:
-        return f"model said {claimed}, it is {hunk.line}"
+    if hunk.claimed_line and hunk.line and hunk.claimed_line != hunk.line:
+        return f"model said {hunk.claimed_line}, it is {hunk.line}"
     return f"line {hunk.line}" if hunk.line else "fits"
 
 
@@ -153,7 +143,7 @@ def report(result: PatchResult, texts: Mapping[str, str]) -> str:
     for file in result.files:
         for hunk in file.hunks:
             where = ", ".join(map(str, hunk.candidates)) if hunk.candidates else hunk.line or ""
-            claimed = _claimed(hunk)
+            claimed = hunk.claimed_line
             rows.append([cell(file.path or "", "code"), cell(hunk.header.strip() or f"change {hunk.index}", "code"), cell(hunk.status.value, tones.get(hunk.status, "soft")),
                          cell("" if claimed is None else claimed), cell(where), cell((hunk.strategy or "").replace("_", " ")), cell(hunk.message)])
         if not file.hunks:
