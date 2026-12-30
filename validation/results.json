@@ -1,0 +1,697 @@
+{
+  "question": "Do patches that language models wrote as text get applied, and is the result what the patch asks for?",
+  "sources": [
+    {
+      "name": "SWE-bench Lite, retrieval baseline of Claude 2: all_preds.jsonl and evaluation logs",
+      "url": "https://github.com/SWE-bench-submissions/lite_20231010_rag_claude2",
+      "commit": "4c32b0875b6dfff4d0aad670d1566607fabc6235",
+      "licence": "none stated"
+    },
+    {
+      "name": "SWE-bench Lite, retrieval baseline of GPT-3.5: all_preds.jsonl and evaluation logs",
+      "url": "https://github.com/SWE-bench-submissions/lite_20231010_rag_gpt35",
+      "commit": "1fb48639c51ef8320e46a8ed67889ebdb96cc85e",
+      "licence": "none stated"
+    },
+    {
+      "name": "SWE-bench Lite, retrieval baseline of SWE-Llama 7B: all_preds.jsonl and evaluation logs",
+      "url": "https://github.com/SWE-bench-submissions/lite_20231010_rag_swellama7b",
+      "commit": "69723a09979c8049a46aa878a025228e53672188",
+      "licence": "none stated"
+    },
+    {
+      "name": "SWE-bench Lite, retrieval baseline of SWE-Llama 13B: all_preds.jsonl and evaluation logs",
+      "url": "https://github.com/SWE-bench-submissions/lite_20231010_rag_swellama13b",
+      "commit": "73872a1b75b8a090294e4dc5e02511774d109774",
+      "licence": "none stated"
+    },
+    {
+      "name": "SWE-bench Lite, retrieval baseline of Claude 3 Opus: all_preds.jsonl and evaluation logs",
+      "url": "https://github.com/SWE-bench-submissions/lite_20240402_rag_claude3opus",
+      "commit": "6dfdd0dea8231ccfc5cb84e31db888565e764b16",
+      "licence": "none stated"
+    },
+    {
+      "name": "SWE-bench Lite, retrieval baseline of GPT-4 (1106): all_preds.jsonl and evaluation logs",
+      "url": "https://github.com/SWE-bench-submissions/lite_20240402_rag_gpt4",
+      "commit": "061e343668bc17e7f0e2803019fdb654321dd2e9",
+      "licence": "none stated"
+    },
+    {
+      "name": "astropy/astropy, the files named by the patches",
+      "url": "https://github.com/astropy/astropy",
+      "commit": "the base commit of each instance, as the evaluation logs name it",
+      "licence": "BSD-3-Clause"
+    },
+    {
+      "name": "django/django, the files named by the patches",
+      "url": "https://github.com/django/django",
+      "commit": "the base commit of each instance, as the evaluation logs name it",
+      "licence": "BSD-3-Clause"
+    },
+    {
+      "name": "matplotlib/matplotlib, the files named by the patches",
+      "url": "https://github.com/matplotlib/matplotlib",
+      "commit": "the base commit of each instance, as the evaluation logs name it",
+      "licence": "matplotlib (PSF style)"
+    },
+    {
+      "name": "mwaskom/seaborn, the files named by the patches",
+      "url": "https://github.com/mwaskom/seaborn",
+      "commit": "the base commit of each instance, as the evaluation logs name it",
+      "licence": "BSD-3-Clause"
+    },
+    {
+      "name": "pallets/flask, the files named by the patches",
+      "url": "https://github.com/pallets/flask",
+      "commit": "the base commit of each instance, as the evaluation logs name it",
+      "licence": "BSD-3-Clause"
+    },
+    {
+      "name": "psf/requests, the files named by the patches",
+      "url": "https://github.com/psf/requests",
+      "commit": "the base commit of each instance, as the evaluation logs name it",
+      "licence": "Apache-2.0"
+    },
+    {
+      "name": "pydata/xarray, the files named by the patches",
+      "url": "https://github.com/pydata/xarray",
+      "commit": "the base commit of each instance, as the evaluation logs name it",
+      "licence": "Apache-2.0"
+    },
+    {
+      "name": "pylint-dev/pylint, the files named by the patches",
+      "url": "https://github.com/pylint-dev/pylint",
+      "commit": "the base commit of each instance, as the evaluation logs name it",
+      "licence": "GPL-2.0-or-later"
+    },
+    {
+      "name": "pytest-dev/pytest, the files named by the patches",
+      "url": "https://github.com/pytest-dev/pytest",
+      "commit": "the base commit of each instance, as the evaluation logs name it",
+      "licence": "MIT"
+    },
+    {
+      "name": "scikit-learn/scikit-learn, the files named by the patches",
+      "url": "https://github.com/scikit-learn/scikit-learn",
+      "commit": "the base commit of each instance, as the evaluation logs name it",
+      "licence": "BSD-3-Clause"
+    },
+    {
+      "name": "sphinx-doc/sphinx, the files named by the patches",
+      "url": "https://github.com/sphinx-doc/sphinx",
+      "commit": "the base commit of each instance, as the evaluation logs name it",
+      "licence": "BSD-2-Clause"
+    },
+    {
+      "name": "sympy/sympy, the files named by the patches",
+      "url": "https://github.com/sympy/sympy",
+      "commit": "the base commit of each instance, as the evaluation logs name it",
+      "licence": "BSD-3-Clause"
+    }
+  ],
+  "data": {
+    "predictions": 1787,
+    "empty predictions, left out": 9,
+    "patches": 1778,
+    "instances": 300
+  },
+  "figures": {
+    "held out": {
+      "patches": 885,
+      "groups": {
+        "quotes the file, in one place": {
+          "patches": 439,
+          "git apply": {
+            "refused": 106,
+            "right": 333
+          },
+          "git apply, tolerant": {
+            "refused": 184,
+            "right": 255
+          },
+          "GNU patch": {
+            "refused": 64,
+            "right": 364,
+            "wrong": 11
+          },
+          "brillQ Patch": {
+            "right": 430,
+            "right, other white space": 9
+          }
+        },
+        "quotes the file, but leaves room for doubt": {
+          "patches": 25,
+          "git apply": {
+            "applied": 1,
+            "refused": 24
+          },
+          "git apply, tolerant": {
+            "applied": 1,
+            "refused": 24
+          },
+          "GNU patch": {
+            "applied": 7,
+            "refused": 18
+          },
+          "brillQ Patch": {
+            "applied": 20,
+            "refused": 5
+          }
+        },
+        "asks for no change": {
+          "patches": 2,
+          "git apply": {
+            "refused": 2
+          },
+          "git apply, tolerant": {
+            "refused": 2
+          },
+          "GNU patch": {
+            "refused": 2
+          },
+          "brillQ Patch": {
+            "applied": 1,
+            "refused": 1
+          }
+        },
+        "misquotes the file": {
+          "patches": 392,
+          "git apply": {
+            "refused": 392
+          },
+          "git apply, tolerant": {
+            "refused": 392
+          },
+          "GNU patch": {
+            "applied": 153,
+            "refused": 239
+          },
+          "brillQ Patch": {
+            "applied": 15,
+            "refused": 377
+          }
+        },
+        "names a file that is not there": {
+          "patches": 27,
+          "git apply": {
+            "refused": 27
+          },
+          "git apply, tolerant": {
+            "applied": 1,
+            "refused": 26
+          },
+          "GNU patch": {
+            "applied": 1,
+            "refused": 26
+          },
+          "brillQ Patch": {
+            "refused": 27
+          }
+        }
+      },
+      "applied": {
+        "git apply": 334,
+        "git apply, tolerant": 257,
+        "GNU patch": 536,
+        "brillQ Patch": 475
+      },
+      "applied, but nothing changed": {
+        "git apply": 19,
+        "git apply, tolerant": 8,
+        "GNU patch": 21,
+        "brillQ Patch": 31
+      },
+      "right, share of the patches that quote the file in one place": {
+        "git apply": "75.9% (71.6 to 79.6)",
+        "git apply, tolerant": "58.1% (53.4 to 62.6)",
+        "GNU patch": "82.9% (79.1 to 86.1)",
+        "brillQ Patch": "100.0% (99.1 to 100.0)"
+      },
+      "applied, share of all patches": {
+        "git apply": "37.7% (34.6 to 41.0)",
+        "git apply, tolerant": "29.0% (26.1 to 32.1)",
+        "GNU patch": "60.6% (57.3 to 63.7)",
+        "brillQ Patch": "53.7% (50.4 to 56.9)"
+      },
+      "leaves a Python file that does not parse": {
+        "git apply": {
+          "all patches applied": 18,
+          "patches that quote the file in one place": 18,
+          "of these, as the patch asks": 18
+        },
+        "git apply, tolerant": {
+          "all patches applied": 22,
+          "patches that quote the file in one place": 22,
+          "of these, as the patch asks": 22
+        },
+        "GNU patch": {
+          "all patches applied": 72,
+          "patches that quote the file in one place": 26,
+          "of these, as the patch asks": 25
+        },
+        "brillQ Patch": {
+          "all patches applied": 37,
+          "patches that quote the file in one place": 33,
+          "of these, as the patch asks": 33
+        }
+      },
+      "patches that git apply accepts as they are": {
+        "patches": 334,
+        "GNU patch, the same files": 333,
+        "brillQ Patch, the same files": 334
+      },
+      "patches that GNU patch and brillQ Patch apply": {
+        "patches": 386,
+        "the same files": 372
+      },
+      "patches that solved the task in the published evaluation": {
+        "patches": 15,
+        "git apply": 15,
+        "git apply, tolerant": 13,
+        "GNU patch": 15,
+        "brillQ Patch": 15
+      }
+    },
+    "development": {
+      "patches": 893,
+      "groups": {
+        "quotes the file, in one place": {
+          "patches": 409,
+          "git apply": {
+            "refused": 116,
+            "right": 290,
+            "wrong": 3
+          },
+          "git apply, tolerant": {
+            "refused": 166,
+            "right": 243
+          },
+          "GNU patch": {
+            "refused": 85,
+            "right": 314,
+            "wrong": 10
+          },
+          "brillQ Patch": {
+            "refused": 1,
+            "right": 397,
+            "right, other white space": 11
+          }
+        },
+        "quotes the file, but leaves room for doubt": {
+          "patches": 42,
+          "git apply": {
+            "refused": 42
+          },
+          "git apply, tolerant": {
+            "refused": 42
+          },
+          "GNU patch": {
+            "applied": 11,
+            "refused": 31
+          },
+          "brillQ Patch": {
+            "applied": 39,
+            "refused": 3
+          }
+        },
+        "asks for no change": {
+          "patches": 2,
+          "git apply": {
+            "refused": 2
+          },
+          "git apply, tolerant": {
+            "refused": 2
+          },
+          "GNU patch": {
+            "refused": 2
+          },
+          "brillQ Patch": {
+            "refused": 2
+          }
+        },
+        "misquotes the file": {
+          "patches": 413,
+          "git apply": {
+            "refused": 413
+          },
+          "git apply, tolerant": {
+            "applied": 1,
+            "refused": 412
+          },
+          "GNU patch": {
+            "applied": 166,
+            "refused": 247
+          },
+          "brillQ Patch": {
+            "applied": 16,
+            "refused": 397
+          }
+        },
+        "names a file that is not there": {
+          "patches": 27,
+          "git apply": {
+            "refused": 27
+          },
+          "git apply, tolerant": {
+            "refused": 27
+          },
+          "GNU patch": {
+            "refused": 27
+          },
+          "brillQ Patch": {
+            "refused": 27
+          }
+        }
+      },
+      "applied": {
+        "git apply": 293,
+        "git apply, tolerant": 244,
+        "GNU patch": 501,
+        "brillQ Patch": 463
+      },
+      "applied, but nothing changed": {
+        "git apply": 9,
+        "git apply, tolerant": 3,
+        "GNU patch": 10,
+        "brillQ Patch": 19
+      },
+      "right, share of the patches that quote the file in one place": {
+        "git apply": "70.9% (66.3 to 75.1)",
+        "git apply, tolerant": "59.4% (54.6 to 64.1)",
+        "GNU patch": "76.8% (72.4 to 80.6)",
+        "brillQ Patch": "99.8% (98.6 to 100.0)"
+      },
+      "applied, share of all patches": {
+        "git apply": "32.8% (29.8 to 36.0)",
+        "git apply, tolerant": "27.3% (24.5 to 30.3)",
+        "GNU patch": "56.1% (52.8 to 59.3)",
+        "brillQ Patch": "51.8% (48.6 to 55.1)"
+      },
+      "leaves a Python file that does not parse": {
+        "git apply": {
+          "all patches applied": 9,
+          "patches that quote the file in one place": 9,
+          "of these, as the patch asks": 9
+        },
+        "git apply, tolerant": {
+          "all patches applied": 17,
+          "patches that quote the file in one place": 17,
+          "of these, as the patch asks": 17
+        },
+        "GNU patch": {
+          "all patches applied": 73,
+          "patches that quote the file in one place": 19,
+          "of these, as the patch asks": 15
+        },
+        "brillQ Patch": {
+          "all patches applied": 42,
+          "patches that quote the file in one place": 29,
+          "of these, as the patch asks": 29
+        }
+      },
+      "patches that git apply accepts as they are": {
+        "patches": 293,
+        "GNU patch, the same files": 289,
+        "brillQ Patch, the same files": 290
+      },
+      "patches that GNU patch and brillQ Patch apply": {
+        "patches": 340,
+        "the same files": 322
+      },
+      "patches that solved the task in the published evaluation": {
+        "patches": 23,
+        "git apply": 23,
+        "git apply, tolerant": 19,
+        "GNU patch": 23,
+        "brillQ Patch": 23
+      }
+    },
+    "all": {
+      "patches": 1778,
+      "groups": {
+        "quotes the file, in one place": {
+          "patches": 848,
+          "git apply": {
+            "refused": 222,
+            "right": 623,
+            "wrong": 3
+          },
+          "git apply, tolerant": {
+            "refused": 350,
+            "right": 498
+          },
+          "GNU patch": {
+            "refused": 149,
+            "right": 678,
+            "wrong": 21
+          },
+          "brillQ Patch": {
+            "refused": 1,
+            "right": 827,
+            "right, other white space": 20
+          }
+        },
+        "quotes the file, but leaves room for doubt": {
+          "patches": 67,
+          "git apply": {
+            "applied": 1,
+            "refused": 66
+          },
+          "git apply, tolerant": {
+            "applied": 1,
+            "refused": 66
+          },
+          "GNU patch": {
+            "applied": 18,
+            "refused": 49
+          },
+          "brillQ Patch": {
+            "applied": 59,
+            "refused": 8
+          }
+        },
+        "asks for no change": {
+          "patches": 4,
+          "git apply": {
+            "refused": 4
+          },
+          "git apply, tolerant": {
+            "refused": 4
+          },
+          "GNU patch": {
+            "refused": 4
+          },
+          "brillQ Patch": {
+            "applied": 1,
+            "refused": 3
+          }
+        },
+        "misquotes the file": {
+          "patches": 805,
+          "git apply": {
+            "refused": 805
+          },
+          "git apply, tolerant": {
+            "applied": 1,
+            "refused": 804
+          },
+          "GNU patch": {
+            "applied": 319,
+            "refused": 486
+          },
+          "brillQ Patch": {
+            "applied": 31,
+            "refused": 774
+          }
+        },
+        "names a file that is not there": {
+          "patches": 54,
+          "git apply": {
+            "refused": 54
+          },
+          "git apply, tolerant": {
+            "applied": 1,
+            "refused": 53
+          },
+          "GNU patch": {
+            "applied": 1,
+            "refused": 53
+          },
+          "brillQ Patch": {
+            "refused": 54
+          }
+        }
+      },
+      "applied": {
+        "git apply": 627,
+        "git apply, tolerant": 501,
+        "GNU patch": 1037,
+        "brillQ Patch": 938
+      },
+      "applied, but nothing changed": {
+        "git apply": 28,
+        "git apply, tolerant": 11,
+        "GNU patch": 31,
+        "brillQ Patch": 50
+      },
+      "right, share of the patches that quote the file in one place": {
+        "git apply": "73.5% (70.4 to 76.3)",
+        "git apply, tolerant": "58.7% (55.4 to 62.0)",
+        "GNU patch": "80.0% (77.1 to 82.5)",
+        "brillQ Patch": "99.9% (99.3 to 100.0)"
+      },
+      "applied, share of all patches": {
+        "git apply": "35.3% (33.1 to 37.5)",
+        "git apply, tolerant": "28.2% (26.1 to 30.3)",
+        "GNU patch": "58.3% (56.0 to 60.6)",
+        "brillQ Patch": "52.8% (50.4 to 55.1)"
+      },
+      "leaves a Python file that does not parse": {
+        "git apply": {
+          "all patches applied": 27,
+          "patches that quote the file in one place": 27,
+          "of these, as the patch asks": 27
+        },
+        "git apply, tolerant": {
+          "all patches applied": 39,
+          "patches that quote the file in one place": 39,
+          "of these, as the patch asks": 39
+        },
+        "GNU patch": {
+          "all patches applied": 145,
+          "patches that quote the file in one place": 45,
+          "of these, as the patch asks": 40
+        },
+        "brillQ Patch": {
+          "all patches applied": 79,
+          "patches that quote the file in one place": 62,
+          "of these, as the patch asks": 62
+        }
+      },
+      "patches that git apply accepts as they are": {
+        "patches": 627,
+        "GNU patch, the same files": 622,
+        "brillQ Patch, the same files": 624
+      },
+      "patches that GNU patch and brillQ Patch apply": {
+        "patches": 726,
+        "the same files": 694
+      },
+      "patches that solved the task in the published evaluation": {
+        "patches": 38,
+        "git apply": 38,
+        "git apply, tolerant": 32,
+        "GNU patch": 38,
+        "brillQ Patch": 38
+      }
+    }
+  },
+  "applied, by model": {
+    "Claude 2": {
+      "patches": 299,
+      "git apply": 99,
+      "git apply, tolerant": 117,
+      "GNU patch": 195,
+      "brillQ Patch": 140
+    },
+    "GPT-3.5": {
+      "patches": 300,
+      "git apply": 30,
+      "git apply, tolerant": 41,
+      "GNU patch": 115,
+      "brillQ Patch": 70
+    },
+    "SWE-Llama 7B": {
+      "patches": 292,
+      "git apply": 123,
+      "git apply, tolerant": 22,
+      "GNU patch": 169,
+      "brillQ Patch": 186
+    },
+    "SWE-Llama 13B": {
+      "patches": 287,
+      "git apply": 129,
+      "git apply, tolerant": 29,
+      "GNU patch": 170,
+      "brillQ Patch": 207
+    },
+    "Claude 3 Opus": {
+      "patches": 300,
+      "git apply": 156,
+      "git apply, tolerant": 174,
+      "GNU patch": 203,
+      "brillQ Patch": 189
+    },
+    "GPT-4 (1106)": {
+      "patches": 300,
+      "git apply": 90,
+      "git apply, tolerant": 118,
+      "GNU patch": 185,
+      "brillQ Patch": 146
+    }
+  },
+  "what is wrong with the patches": {
+    "misquotes unchanged lines": 675,
+    "wrong line counts in an @@ line": 527,
+    "wrong line number in an @@ line": 486,
+    "an @@ block that changes nothing": 323,
+    "misquotes lines to remove": 229,
+    "other white space than the file": 142,
+    "adds lines that are already there": 113,
+    "names a file that is not there, or creates one that is": 54,
+    "unchanged line without its leading space": 40,
+    "changes that repeat or contradict each other": 27,
+    "blank line at the edge that the file does not have": 26,
+    "fits several places": 16,
+    "added lines with nothing around them": 4
+  },
+  "nothing wrong with the patch": 384,
+  "published evaluation and git apply here": {
+    "applied after shortening; git apply here fails": 317,
+    "applied as written; git apply here works": 610,
+    "failed; git apply here fails": 815,
+    "not tried; git apply here fails": 19,
+    "not tried; git apply here works": 17
+  },
+  "held-out patches read by hand": {
+    "misquotes the file": {
+      "GNU patch": {
+        "applied": 153,
+        "read": 40,
+        "part left out": 2,
+        "right place": 11,
+        "wrong place": 27,
+        "not as the patch asks, share of those read": "72.5% (57.2 to 83.9)",
+        "leaves a Python file that does not parse, of those read": 10
+      },
+      "brillQ Patch": {
+        "applied": 15,
+        "read": 15,
+        "right place": 15,
+        "not as the patch asks, share of those read": "0.0% (0.0 to 20.4)",
+        "leaves a Python file that does not parse, of those read": 2
+      }
+    },
+    "quotes the file, but leaves room for doubt": {
+      "GNU patch": {
+        "applied": 7,
+        "read": 7,
+        "right place": 2,
+        "there already": 1,
+        "wrong place": 4,
+        "not as the patch asks, share of those read": "57.1% (25.0 to 84.2)",
+        "leaves a Python file that does not parse, of those read": 2
+      },
+      "brillQ Patch": {
+        "applied": 20,
+        "read": 20,
+        "right place": 10,
+        "there already": 9,
+        "wrong depth": 1,
+        "not as the patch asks, share of those read": "5.0% (0.9 to 23.6)",
+        "leaves a Python file that does not parse, of those read": 2
+      }
+    }
+  }
+}
