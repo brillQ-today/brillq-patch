@@ -48,13 +48,18 @@ class Op:
 
 @dataclass(frozen=True)
 class Hunk:
-    """A contiguous change: lines to find and the lines that replace them."""
+    """A contiguous change: lines to find and the lines that replace them.
+
+    ``growth`` is the number of lines the file grows by according to the counts in the
+    header, None when the header has none.
+    """
 
     ops: tuple[Op, ...]
     old_start: int | None = None
     header: str = ""
     anchors: tuple[str, ...] = ()
     at_eof: bool = False
+    growth: int | None = None
 
     @property
     def before(self) -> tuple[str, ...]:

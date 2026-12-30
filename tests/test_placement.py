@@ -332,3 +332,15 @@ def test_blank_unchanged_lines_at_the_edges_need_not_stand_in_the_file():
 def test_blank_edges_do_not_hide_that_nothing_else_shows_the_place():
     refused("a\nb\n", "@@ -1,2 +1,3 @@\n \n+x\n \n", Reason.NOT_FOUND)
     refused("a\nb\na\nb\n", "@@ -9,3 +9,3 @@\n \n-a\n+x\n b\n \n", Reason.NOT_FOUND)
+
+
+def test_hunk_that_changes_nothing_does_not_hold_up_the_others():
+    text = "a\nb\nc\n"
+    change = "@@ -1,2 +1,2 @@\n a\n-b\n+B\n"
+    result = apply_to_text(text, change + "@@ -7,2 +7,2 @@\n not\n there\n")
+    assert result.text == "a\nB\nc\n"
+    assert result.hunks[1].message == "the hunk contains no changes"
+    # Where the header promises a change that the lines do not show, something got lost.
+    refused(text, change + "@@ -7,2 +7,3 @@\n not\n there\n", Reason.NOT_FOUND)
+    refused(text, change + "@@\n not\n there\n", Reason.NOT_FOUND)
+    refused(text, "@@ -7,2 +7,2 @@\n not\n there\n", Reason.NOT_FOUND)

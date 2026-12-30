@@ -264,9 +264,10 @@ def parse_unified(text: str) -> Patch:
         while ops and ops[-1].kind == " " and ops[-1].assumed and not ops[-1].text.strip():
             ops.pop()
         if ops:
+            growth = None if old_len is None or new_len is None else new_len - old_len
             current.hunks.append(
                 Hunk(tuple(ops), old_start=old_start, header=section,
-                     anchors=(section,) if section else ())
+                     anchors=(section,) if section else (), growth=growth)
             )
         ops = None
         header = None

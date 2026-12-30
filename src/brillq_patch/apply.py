@@ -331,7 +331,8 @@ class _Placed:
     at_end: bool = False
 
 
-def _place(index: FileIndex, hunk: Hunk, number: int, options: Options) -> _Placed:
+def _place(index: FileIndex, hunk: Hunk, number: int, options: Options, among: bool = False) -> _Placed:
+    """Find the place of a hunk. ``among`` says that other hunks of the file change something."""
     header = hunk.header
     result = locate(index, hunk, options)
     note = ""
@@ -376,6 +377,10 @@ def _place(index: FileIndex, hunk: Hunk, number: int, options: Options) -> _Plac
         return _Placed(HunkResult(number, Status.ALREADY_APPLIED, header, line=present.start + 1,
                                   message="the change is already present in the file"),
                        at_end=present.start + present.length == len(index.lines))
+    if isinstance(result, Miss) and among and not hunk.changes and hunk.growth == 0:
+        # Nothing is asked for here, neither by the lines nor by the header.
+        return _Placed(HunkResult(number, Status.ALREADY_APPLIED, header,
+                                  message="the hunk contains no changes"))
     if isinstance(result, Miss):
         reason = {
             "ambiguous": Reason.AMBIGUOUS,
@@ -439,10 +444,11 @@ def _apply_hunks(
     """Like ``apply_hunks``, and whether the last hunk reaches the end of the file."""
     at_end = False
     results: list[HunkResult] = []
+    among = any(hunk.changes for hunk in edit.hunks)
     if edit.sequential:
         current = list(lines)
         for number, hunk in enumerate(edit.hunks, 1):
-            placed = _place(FileIndex(current), hunk, number, options)
+            placed = _place(FileIndex(current), hunk, number, options, among)
             placed.outcome.claimed_line = hunk.old_start
             results.append(placed.outcome)
             if placed.change is not None:
@@ -454,7 +460,7 @@ def _apply_hunks(
     index = FileIndex(list(lines))
     changes: list[tuple[int, _Change]] = []
     for number, hunk in enumerate(edit.hunks, 1):
-        placed = _place(index, hunk, number, options)
+        placed = _place(index, hunk, number, options, among)
         placed.outcome.claimed_line = hunk.old_start
         results.append(placed.outcome)
         at_end = placed.at_end
