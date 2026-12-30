@@ -1,0 +1,21 @@
+cff-version: 1.2.0
+message: If you use this software, please cite it as follows.
+type: software
+title: "brillQ Patch: applies the patches that language models actually write, and refuses the ones it cannot place"
+abstract: "Apply code edits written by language models safely: tolerant unified diff, SEARCH/REPLACE and apply_patch parsing, unique matching, clear feedback."
+authors:
+  - name: brillQ sp. z o.o.
+    website: https://brillq.today
+version: 0.1.0
+license: Apache-2.0
+url: https://brillq.today
+repository-code: https://github.com/brillQ824/brillq-patch
+keywords:
+  - patch
+  - diff
+  - unified diff
+  - search replace
+  - apply_patch
+  - llm
+  - coding agent
+  - code editing
