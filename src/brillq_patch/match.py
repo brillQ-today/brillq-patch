@@ -4,18 +4,32 @@ The cascade tries progressively looser comparisons (exact, trailing
 whitespace, typographic punctuation, indentation, then fuzzy similarity) and
 stops at the first tier that finds the lines. A tier that finds them in more
 than one place does not guess: it narrows the candidates with anchors, an end
-of file marker or the line number from the hunk header (only within a small
-tolerance) and rejects the hunk as ambiguous when one place cannot be proven.
+of file marker or the line number from the hunk header (an exact one, or one
+that is close to a single place while all others are far away) and rejects the
+hunk as ambiguous when one place cannot be proven.
+The order of the hunks proves nothing, because models do not keep to it.
 """
 
 from __future__ import annotations
 
 import difflib
+import re
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
 from .model import Closest, Hunk, Options
-from .normalize import TIERS, indent, leading_ws
+from .normalize import TIERS, exact, indent, leading_ws
+
+WORD = re.compile(r"\w+")
+TOKEN = re.compile(r"\w+|[^\w\s]")
+DEFINITION = re.compile(
+    r"^(?:\w+ ){0,3}(def|class|function|func|fn|struct|interface|enum|trait|impl|type|module) \w"
+)
+# Lines that do not end the block an anchor opens, although they are not indented deeper:
+# closing brackets, an opening brace on its own line, comments, preprocessor lines and
+# access labels.
+CONTINUES = re.compile(r"^\s*([)\]}{]|#|//|/\*|\*|(public|private|protected)\b[\w ]*:\s*$)")
+LONG_LINE = 1000
 
 
 @dataclass
@@ -40,6 +54,19 @@ class FileIndex:
     lines: list[str]
     _keyed: dict[str, list[str]] = field(default_factory=dict)
     _positions: dict[str, dict[str, list[int]]] = field(default_factory=dict)
+    _words: set[str] | None = None
+
+    @property
+    def ending(self) -> str:
+        """What an added line needs to end like most lines of a file with mixed line endings."""
+        marked = sum(line.endswith("\r") for line in self.lines)
+        return "\r" if marked and marked * 2 >= len(self.lines) else ""
+
+    @property
+    def words(self) -> set[str]:
+        if self._words is None:
+            self._words = {word for line in self.lines for word in WORD.findall(line)}
+        return self._words
 
     def keyed(self, name: str, key: Callable[[str], str]) -> list[str]:
         if name not in self._keyed:
@@ -75,19 +102,85 @@ def line_ratio(a: str, b: str) -> float:
         return 1.0
     if not a or not b:
         return 0.0
+    if max(len(a), len(b)) > LONG_LINE:
+        # Comparing long (minified) lines in full takes minutes; a common start and end
+        # give a lower bound of the same measure.
+        shorter = min(len(a), len(b))
+        head = next((i for i in range(shorter) if a[i] != b[i]), shorter)
+        tail = next((i for i in range(shorter - head) if a[-1 - i] != b[-1 - i]), shorter - head)
+        return 2 * (head + tail) / (len(a) + len(b))
     matcher = difflib.SequenceMatcher(None, a, b, autojunk=False)
     if matcher.real_quick_ratio() < 0.5 or matcher.quick_ratio() < 0.5:
         return 0.0
     return matcher.ratio()
 
 
+def _slip(typed: str, meant: str) -> bool:
+    """Whether ``typed`` is ``meant`` with one character lost, doubled or swapped."""
+    if len(typed) == len(meant):
+        diff = [i for i, (x, y) in enumerate(zip(typed, meant)) if x != y]
+        return len(diff) == 2 and diff[1] == diff[0] + 1 and typed[diff[0]] == meant[diff[1]] \
+            and typed[diff[1]] == meant[diff[0]]
+    longer, shorter = sorted((typed, meant), key=len, reverse=True)
+    return len(longer) == len(shorter) + 1 and any(
+        longer[:i] + longer[i + 1 :] == shorter for i in range(len(longer)))
+
+
+def _about_something_else(expected: str, actual: str, index: FileIndex) -> bool:
+    """Whether an unchanged line differs from the file because it means another place.
+
+    A misspelt line is close to what the file says. A line that stands elsewhere in
+    the file, that defines something else or that differs in a number or in a name
+    the file knows belongs to another place, however similar the rest is.
+    """
+    if TOKEN.findall(expected) == TOKEN.findall(actual):
+        return False
+    if expected in index.positions("indentation", indent):
+        return True
+    known = set(WORD.findall(actual))
+    said = set(WORD.findall(expected))
+    joined = re.sub(r"\W", "", actual)
+    rest = known - said
+    for word in said - known:
+        if word in joined or any(_slip(word, other) for other in known):
+            continue
+        bare = re.sub(r"\d", "", word)
+        if any(bare == re.sub(r"\d", "", other) for other in rest):
+            return True
+        if DEFINITION.match(expected) or (len(word) >= 3 and word in index.words):
+            return True
+    return False
+
+
+def _same_code(expected: str, actual: str, index: FileIndex, added: set[str]) -> bool:
+    """Whether a line to remove is the line in the file but for spacing and misspelt words.
+
+    Other values, operators or names mean that the file holds code the patch does not
+    know about, and removing it would lose it.
+    """
+    ours, theirs = TOKEN.findall(expected), TOKEN.findall(actual)
+    if len(ours) != len(theirs):
+        return False
+    for word, other in zip(ours, theirs):
+        if word == other:
+            continue
+        if not (_slip(word, other) and len(word) >= 4 and word.isidentifier()):
+            return False
+        if re.sub(r"\D", "", word) != re.sub(r"\D", "", other):
+            return False
+        if word in index.words or word in added:
+            return False
+    return True
+
+
 def window_score(
-    keyed: list[str],
+    index: FileIndex,
     start: int,
     wanted: list[str],
     kinds: list[str],
     options: Options,
-    misread: list[str] | None = None,
+    misread: list[str],
+    added: set[str],
 ) -> float | None:
     """Average similarity of a window, or None when a line is too different.
 
@@ -95,132 +188,205 @@ def window_score(
     model had dropped the diff prefix of a context line that starts with "-".
     Such a window is refused, because the "removed" line is really context.
     """
+    keyed = index.keyed("indentation", indent)
     total = 0.0
     for offset, (expected, kind) in enumerate(zip(wanted, kinds)):
         actual = keyed[start + offset]
-        if kind == "-" and misread is not None and actual == misread[offset] and actual != expected:
+        if actual == expected:
+            total += 1.0
+            continue
+        if kind == "-" and actual == misread[offset]:
             return None
         ratio = line_ratio(actual, expected)
         floor = options.min_removed_similarity if kind == "-" else options.min_line_similarity
         if ratio < floor:
             return None
+        if kind == "-" and not _same_code(expected, actual, index, added):
+            return None
+        if kind != "-" and _about_something_else(expected, actual, index):
+            return None
         total += ratio
     return total / len(wanted)
 
 
-def anchor_positions(index: FileIndex, anchors: tuple[str, ...], cursor: int) -> list[int]:
-    """Positions of the last anchor line, each anchor found after the previous one."""
+def _columns(line: str) -> int:
+    return _cols(leading_ws(line))
+
+
+def _block_end(index: FileIndex, start: int) -> int:
+    """End (exclusive) of the block opened by the line at ``start``; ``start + 1`` if it opens none."""
+    depth = _columns(index.lines[start])
+    end = start + 1
+    for pos in range(start + 1, len(index.lines)):
+        line = index.lines[pos]
+        if not line.strip():
+            continue
+        if _columns(line) > depth:
+            end = pos + 1
+        elif not CONTINUES.match(line):
+            break
+        elif line.lstrip()[0] in ")]}{":
+            end = pos + 1
+    return end
+
+
+def _anchor_lines(index: FileIndex, key: str, begin: int, end: int) -> list[int]:
     keyed = index.keyed("indentation", indent)
-    starts: list[int] | None = None
+    whole = [pos for pos in range(begin, end) if keyed[pos] == key]
+    if whole or len(key) < 4:
+        return whole
+    # An anchor may leave out the end of the line, but not of a word, unless the tool that
+    # wrote it cuts long headings.
+    boundary = r"(?!\w)" if key[-1].isalnum() or key[-1] == "_" else ""
+    pattern = re.compile(re.escape(key) + ("" if len(key) >= 40 else boundary))
+    return [pos for pos in range(begin, end) if pattern.match(keyed[pos])]
+
+
+def anchor_blocks(index: FileIndex, anchors: tuple[str, ...]) -> list[tuple[int, int]]:
+    """Line and block end of the last anchor, each anchor found inside the one before it."""
+    blocks = [(-1, len(index.lines))]
+    named = False
     for anchor in anchors:
         key = indent(anchor)
-        if not key:
+        if not WORD.search(key):
             continue
-        begins = [cursor] if starts is None else [pos + 1 for pos in starts]
-        found: set[int] = set()
-        for begin in begins:
-            for pos in range(begin, len(keyed)):
-                line = keyed[pos]
-                if line == key or (len(key) >= 4 and line.startswith(key)):
-                    found.add(pos)
-        starts = sorted(found)
-        if not starts:
-            return []
-    return starts or []
+        named = True
+        inner: dict[int, int] = {}
+        reached = 0
+        for start, end in blocks:
+            stop = end if end > start + 1 else len(index.lines)
+            for pos in _anchor_lines(index, key, max(start + 1, reached), stop):
+                inner[pos] = _block_end(index, pos)
+            reached = max(reached, stop)
+        blocks = sorted(inner.items())
+    return blocks if named else []
 
 
-def _narrow(
-    candidates: list[int], hunk: Hunk, index: FileIndex, size: int, options: Options, cursor: int
-) -> tuple[int | None, str]:
-    if hunk.anchors:
-        anchors = anchor_positions(index, hunk.anchors, cursor)
-        if anchors:
-            chosen = set()
-            for anchor in anchors:
-                after = [c for c in candidates if c > anchor]
-                if after:
-                    chosen.add(after[0])
-            if len(chosen) == 1:
-                return chosen.pop(), "anchor"
-    if hunk.at_eof:
-        tail = [c for c in candidates if c + size == len(index.lines)]
-        if len(tail) == 1:
-            return tail[0], "end_of_file"
-    if hunk.old_start is not None and hunk.old_start > 0:
-        expected = hunk.old_start - 1
-        near = [c for c in candidates if abs(c - expected) <= options.hint_tolerance]
-        if len(near) == 1:
-            return near[0], "line_hint"
-        ranked = sorted(candidates, key=lambda c: abs(c - expected))
-        if len(ranked) >= 2:
-            first, second = abs(ranked[0] - expected), abs(ranked[1] - expected)
-            if (
-                first <= options.hint_radius
-                and second >= first + options.hint_separation
-                and second >= 4 * first
-            ):
-                return ranked[0], "nearest_line_hint"
+def _under_anchor(start: int, size: int, blocks: list[tuple[int, int]]) -> bool:
+    """Whether a place repeats the anchor line, lies in its block or follows a plain anchor line."""
+    return any(
+        start <= line < start + size or (line < start and (start < end or end == line + 1))
+        for line, end in blocks
+    )
+
+
+def _by_line_number(candidates: list[int], hunk: Hunk, options: Options) -> tuple[int | None, str]:
+    if hunk.old_start is None or hunk.old_start <= 0:
+        return None, ""
+    expected = hunk.old_start - 1
+    ranked = sorted(candidates, key=lambda c: abs(c - expected))
+    if len(ranked) >= 2:
+        first, second = abs(ranked[0] - expected), abs(ranked[1] - expected)
+        # A number that is not exact is wrong by an unknown amount, so then the next
+        # place has to be far away.
+        if first == 0 and second > options.hint_tolerance:
+            return ranked[0], "line_hint"
+        if (
+            first <= options.hint_radius
+            and second >= first + options.hint_separation
+            and second >= 4 * first
+        ):
+            return ranked[0], "nearest_line_hint"
     return None, ""
 
 
-def locate(
-    index: FileIndex, hunk: Hunk, options: Options, cursor: int = 0, ordered: bool = True
-) -> Match | Miss:
+def choose(
+    found: list[int], hunk: Hunk, index: FileIndex, size: int, options: Options, similar: bool = False
+) -> tuple[int, str] | Miss:
+    """The one place meant among ``found``, with what decided it, or the reason why none is."""
+    blocks = anchor_blocks(index, hunk.anchors)
+    inside = [pos for pos in found if _under_anchor(pos, size, blocks)]
+    places = tuple(pos + 1 for pos in found)
+    if blocks and not inside and hunk.old_start is None:
+        # Without line numbers the anchor is the patch's own word for where the change goes.
+        return Miss("not_found", places, f"the lines to replace occur only outside {hunk.anchors[-1]!r}")
+    if not any(line.strip() for line in hunk.before) and size < len(index.lines):
+        return _choose_blank(found, inside, hunk, index, size, options)
+    if len(found) == 1:
+        return found[0], ""
+    numbered, how = _by_line_number(found, hunk, options)
+    if len(inside) == 1:
+        if how != "line_hint" or numbered == inside[0]:
+            return inside[0], "anchor"
+    else:
+        pool = inside or found
+        tail = [pos for pos in pool if pos + size == len(index.lines)]
+        if hunk.at_eof and tail:
+            return tail[0], "end_of_file"
+        if inside:
+            numbered, how = _by_line_number(inside, hunk, options)
+        if numbered is not None:
+            return numbered, how
+    if similar:
+        return Miss("ambiguous", places, "the lines to replace are similar to more than one place")
+    return Miss("ambiguous", places, f"the lines to replace occur {len(found)} times")
+
+
+def _choose_blank(
+    found: list[int], inside: list[int], hunk: Hunk, index: FileIndex, size: int, options: Options
+) -> tuple[int, str] | Miss:
+    """Like ``choose`` for a hunk that shows only blank lines, which prove nothing by themselves."""
+    if hunk.old_start is not None:
+        if options.trust_line_numbers and hunk.old_start - 1 in found:
+            return hunk.old_start - 1, "line_number"
+    elif len(inside) == 1:
+        return inside[0], "anchor"
+    elif hunk.at_eof and found[-1] + size == len(index.lines):
+        return found[-1], "end_of_file"
+    return Miss("no_context", tuple(pos + 1 for pos in found),
+                "the hunk shows only blank lines around the change")
+
+
+def _named(strategy: str, how: str) -> str:
+    return f"{strategy}+{how}" if how else strategy
+
+
+def locate(index: FileIndex, hunk: Hunk, options: Options) -> Match | Miss:
     before = list(hunk.before)
     size = len(before)
     if size == 0:
-        return _locate_insertion(index, hunk, options, cursor)
-
+        return _locate_insertion(index, hunk, options)
     for name, key in TIERS:
         found = find_all(index, before, name, key)
-        if not found:
-            continue
-        pool = [pos for pos in found if pos >= cursor] if ordered else found
-        if not pool:
-            pool = found
-        if len(pool) == 1:
-            return Match(pool[0], size, name, reindent=name == "indentation")
-        chosen, how = _narrow(pool, hunk, index, size, options, cursor)
-        if chosen is not None:
-            return Match(chosen, size, f"{name}+{how}", reindent=name == "indentation")
-        return Miss(
-            "ambiguous",
-            tuple(pos + 1 for pos in pool),
-            f"the lines to replace occur {len(pool)} times",
-        )
-
+        if found:
+            choice = choose(found, hunk, index, size, options)
+            if isinstance(choice, Miss):
+                return choice
+            return Match(choice[0], size, _named(name, choice[1]), reindent=name == "indentation")
     if options.fuzzy and sum(1 for line in before if line.strip()) >= 2:
-        return _fuzzy(index, hunk, before, options, cursor if ordered else 0)
+        return _fuzzy(index, hunk, before, options)
     return Miss("not_found", (), "the lines to replace were not found")
 
 
-def _locate_insertion(index: FileIndex, hunk: Hunk, options: Options, cursor: int) -> Match | Miss:
+def _locate_insertion(index: FileIndex, hunk: Hunk, options: Options) -> Match | Miss:
     lines = index.lines
-    if hunk.anchors:
-        anchors = anchor_positions(index, hunk.anchors, cursor)
-        if len(anchors) == 1:
-            return Match(anchors[0] + 1, 0, "anchor")
-        if len(anchors) > 1:
-            return Miss("ambiguous", tuple(a + 1 for a in anchors),
+    if hunk.anchors and hunk.old_start is None:
+        # With line numbers the text after @@ only names the enclosing function.
+        blocks = anchor_blocks(index, hunk.anchors)
+        if len(blocks) == 1:
+            return Match(blocks[0][0] + 1, 0, "anchor")
+        if len(blocks) > 1:
+            return Miss("ambiguous", tuple(line + 1 for line, _ in blocks),
                         "the anchor line occurs more than once")
     if hunk.at_eof:
         return Match(len(lines), 0, "end_of_file")
-    if not lines or (len(lines) == 1 and lines[0] == ""):
+    if not lines or (len(lines) == 1 and exact(lines[0]) == ""):
         return Match(0, len(lines), "empty_file")
     if options.trust_line_numbers and hunk.old_start is not None:
         return Match(min(max(hunk.old_start, 0), len(lines)), 0, "line_number")
     return Miss("no_context", (), "the hunk only adds lines and has no unchanged lines around it")
 
 
-def _fuzzy(index: FileIndex, hunk: Hunk, before: list[str], options: Options, cursor: int) -> Match | Miss:
+def _fuzzy(index: FileIndex, hunk: Hunk, before: list[str], options: Options) -> Match | Miss:
     keyed = index.keyed("indentation", indent)
     wanted = [indent(line) for line in before]
     kinds = [op.kind for op in hunk.ops if op.kind != "+"]
     misread = [indent("-" + line) for line in before]
+    added = {word for op in hunk.ops if op.kind == "+" for word in WORD.findall(op.text)}
     size = len(wanted)
     scored: list[tuple[float, int]] = []
     for start in range(0, len(keyed) - size + 1):
-        score = window_score(keyed, start, wanted, kinds, options, misread)
+        score = window_score(index, start, wanted, kinds, options, misread, added)
         if score is not None and score >= options.min_similarity:
             scored.append((score, start))
     if not scored:
@@ -229,16 +395,31 @@ def _fuzzy(index: FileIndex, hunk: Hunk, before: list[str], options: Options, cu
     for score, pos in sorted(scored, key=lambda item: (-item[0], item[1])):
         if all(abs(pos - other) >= size for _, other in picked):
             picked.append((score, pos))
-    preferred = [item for item in picked if item[1] >= cursor] or picked
-    best_score, best = preferred[0]
-    close = [pos for score, pos in preferred if best_score - score < options.fuzzy_margin]
-    if len(close) == 1:
-        return Match(best, size, f"fuzzy({best_score:.2f})", reindent=True)
-    chosen, how = _narrow(sorted(close), hunk, index, size, options, cursor)
-    if chosen is None:
-        return Miss("ambiguous", tuple(sorted(pos + 1 for pos in close)),
-                    "the lines to replace are similar to more than one place")
-    return Match(chosen, size, f"fuzzy+{how}", reindent=True)
+    best_score = picked[0][0]
+    close = sorted(pos for score, pos in picked if best_score - score < options.fuzzy_margin)
+    choice = choose(close, hunk, index, size, options, similar=True)
+    if isinstance(choice, Miss):
+        return choice
+    return Match(choice[0], size, _named(f"fuzzy({best_score:.2f})", choice[1]), reindent=True)
+
+
+def _likely_starts(keyed: list[str], wanted: list[str], keep: int = 25) -> list[int]:
+    """The windows that share most words with ``wanted``, so that only these are compared in full."""
+    size = len(wanted)
+    count = len(keyed) - size + 1
+    if count <= keep:
+        return list(range(count))
+    telling = sorted(range(size), key=lambda k: -len(wanted[k]))[:12]
+    words = [set(WORD.findall(line)) for line in keyed]
+    scores = [0.0] * count
+    for k in telling:
+        mine = set(WORD.findall(wanted[k]))
+        if mine:
+            for start in range(count):
+                shared = len(mine & words[start + k])
+                if shared:
+                    scores[start] += 2 * shared / (len(mine) + len(words[start + k]))
+    return sorted(sorted(range(count), key=lambda start: -scores[start])[:keep])
 
 
 def closest(index: FileIndex, hunk: Hunk, limit: int = 3) -> Closest | None:
@@ -252,7 +433,7 @@ def closest(index: FileIndex, hunk: Hunk, limit: int = 3) -> Closest | None:
     best: tuple[float, int] | None = None
     if len(keyed) < size:
         return None
-    for start in range(0, len(keyed) - size + 1):
+    for start in _likely_starts(keyed, wanted):
         ratios = [line_ratio(keyed[start + k], wanted[k]) for k in range(size)]
         score = sum(ratios) / size
         if best is None or score > best[0]:
@@ -305,6 +486,20 @@ def _majority(
     return None
 
 
+def _scale(pairs: list[tuple[str, str] | None]) -> tuple[int, int, int] | None:
+    """(file columns, patch columns, factor) when the patch uses a smaller indentation unit."""
+    points = sorted({(_cols(pair[1]), _cols(pair[0])) for pair in pairs if pair is not None})
+    if len(points) < 2:
+        return None
+    (patch_0, file_0), (patch_1, file_1) = points[0], points[-1]
+    if patch_1 == patch_0 or (file_1 - file_0) % (patch_1 - patch_0):
+        return None
+    factor = (file_1 - file_0) // (patch_1 - patch_0)
+    if factor < 2 or any(file_0 + factor * (p - patch_0) != f for p, f in points):
+        return None
+    return file_0, patch_0, factor
+
+
 def _nearest(
     pairs: list[tuple[str, str] | None], kinds: list[str], i: int, kind: str
 ) -> tuple[str, str] | None:
@@ -323,7 +518,8 @@ def reindent_ops(hunk: Hunk, window: list[str]) -> list[str | None]:
 
     Each added line is shifted by the indentation difference measured on the
     nearest removed line (the model's copy of the lines it replaces), or on the
-    nearest unchanged line when nothing is removed.
+    nearest unchanged line when nothing is removed. When the patch indents by a
+    smaller unit than the file, the unit of the file is used.
     """
     pairs: list[tuple[str, str] | None] = []
     pos = 0
@@ -339,6 +535,7 @@ def reindent_ops(hunk: Hunk, window: list[str]) -> list[str | None]:
             pairs.append(None)
     kinds = [op.kind for op in hunk.ops]
     common = _majority(pairs, kinds, "-") or _majority(pairs, kinds, " ")
+    scale = _scale(pairs)
     result: list[str | None] = []
     for i, op in enumerate(hunk.ops):
         if op.kind != "+":
@@ -349,11 +546,13 @@ def reindent_ops(hunk: Hunk, window: list[str]) -> list[str | None]:
             result.append(op.text)
             continue
         file_ws, patch_ws = ref
-        if file_ws == patch_ws:
+        if file_ws == patch_ws and scale is None:
             result.append(op.text)
             continue
-        delta = _cols(file_ws) - _cols(patch_ws)
         own = leading_ws(op.text)
-        columns = max(0, _cols(own) + delta)
+        if scale is not None:
+            columns = max(0, scale[0] + scale[2] * (_cols(own) - scale[1]))
+        else:
+            columns = max(0, _cols(own) + _cols(file_ws) - _cols(patch_ws))
         result.append(_render(columns, "\t" in file_ws) + op.text[len(own):])
     return result

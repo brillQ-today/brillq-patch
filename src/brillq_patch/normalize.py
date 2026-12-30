@@ -53,7 +53,8 @@ def character_class(char: str) -> str:
 
 
 def exact(line: str) -> str:
-    return line
+    """The line itself; in a file with mixed line endings a line may still carry its ``\\r``."""
+    return line.removesuffix("\r")
 
 
 def rstrip(line: str) -> str:
@@ -79,7 +80,3 @@ TIERS = (
 
 def leading_ws(line: str) -> str:
     return line[: len(line) - len(line.lstrip(" \t"))]
-
-
-def similarity_key(line: str) -> str:
-    return indent(line)

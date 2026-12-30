@@ -23,6 +23,7 @@ FIX = {
     Reason.NO_PATH: "Name the file, for example with --- a/path and +++ b/path lines.",
     Reason.DECODE_ERROR: "Only UTF-8 text files can be patched.",
     Reason.CONTENT_MISMATCH: "Read the file again before deleting it.",
+    Reason.NO_CHANGES: "Send the change again; it may have been cut off.",
 }
 
 
@@ -47,14 +48,15 @@ def _hunk_lines(item: HunkResult, total: int) -> list[str]:
     return lines
 
 
-def _file_lines(item: FileResult) -> list[str]:
+def _file_lines(item: FileResult, written: bool = True) -> list[str]:
     name = item.path or "(no file name)"
     if item.new_path:
         name += f" -> {item.new_path}"
     if item.status is Status.APPLIED:
         applied = sum(1 for h in item.hunks if h.status is Status.APPLIED)
         extra = f", {applied} change(s)" if item.hunks else ""
-        return [f"{name}: applied ({item.kind}{extra})."]
+        verb = "applied" if written else "fits, not written"
+        return [f"{name}: {verb} ({item.kind}{extra})."]
     if item.status is Status.ALREADY_APPLIED:
         return [f"{name}: already up to date, nothing to do."]
     lines = [f"{name}: rejected."]
@@ -71,8 +73,11 @@ def _file_lines(item: FileResult) -> list[str]:
 
 def render_feedback(result: PatchResult) -> str:
     lines: list[str] = []
+    written = result.written and not result.dry_run
     rejected = [f for f in result.files if f.status is Status.REJECTED]
-    if not rejected:
+    if not rejected and result.dry_run and result.changed:
+        lines.append("Every change fits. Nothing was written, because this was only a check.")
+    elif not rejected:
         lines.append("All changes applied." if result.changed else "Nothing to change.")
     elif result.dry_run:
         lines.append(f"{len(rejected)} of {len(result.files)} file(s) would be rejected.")
@@ -86,7 +91,7 @@ def render_feedback(result: PatchResult) -> str:
             "because the patch is applied all or nothing."
         )
     for item in result.files:
-        lines.extend(_file_lines(item))
+        lines.extend(_file_lines(item, written))
     for warning in result.warnings:
         lines.append(f"Note: {warning}.")
     return "\n".join(lines)
