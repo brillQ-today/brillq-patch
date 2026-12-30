@@ -15,8 +15,17 @@ from .model import Options, PatchParseError
 
 def _read_patch(source: str) -> str:
     if source == "-":
-        return sys.stdin.read()
+        # The bytes are read as UTF-8, whatever encoding the terminal of the system uses.
+        stream = getattr(sys.stdin, "buffer", None)
+        return sys.stdin.read() if stream is None else stream.read().decode("utf-8")
     return Path(source).read_text(encoding="utf-8")
+
+
+def _similarity(value: str) -> float:
+    number = float(value)
+    if not 0 <= number <= 1:
+        raise argparse.ArgumentTypeError(f"{value} is not between 0 and 1")
+    return number
 
 
 def _options(args: argparse.Namespace) -> Options:
@@ -47,7 +56,7 @@ def build_parser() -> argparse.ArgumentParser:
         cmd.add_argument("--path", help="file to patch when the patch names none")
         cmd.add_argument("--json", action="store_true", help="print the result as JSON")
         cmd.add_argument("--no-fuzzy", action="store_true", help="disable similarity matching")
-        cmd.add_argument("--min-similarity", type=float, default=0.9,
+        cmd.add_argument("--min-similarity", type=_similarity, default=0.9,
                          help="minimum similarity for fuzzy matching (default 0.9)")
         cmd.add_argument("--trust-line-numbers", action="store_true",
                          help="place hunks without context at their header line number")

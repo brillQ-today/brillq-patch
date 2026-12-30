@@ -14,7 +14,7 @@ from brillq_patch.cli import main
 
 PROG = "brillq-patch"
 DEBUG = "BRILLQ_DEBUG"
-PHRASES = ['changes applied where they belong', '0 files changed in the wrong way']
+PHRASES = ['changes applied where they belong', '1 file changed in the wrong way']
 ESCAPE = "\x1b["
 
 
@@ -92,3 +92,47 @@ def test_wrong_input_gives_a_message_not_a_traceback(capsys, monkeypatch):
     monkeypatch.setenv(DEBUG, "1")
     with pytest.raises(KeyError):
         run_cli(odd, PROG, ["x"])
+
+
+def test_patch_from_standard_input_is_read_as_utf_8(tmp_path, monkeypatch):
+    import io
+
+    (tmp_path / "f.txt").write_bytes("zażółć\n".encode())
+    patch = "--- a/f.txt\n+++ b/f.txt\n@@\n-zażółć\n+gęślą\n"
+    monkeypatch.setattr(sys, "stdin", io.TextIOWrapper(io.BytesIO(patch.encode()), encoding="cp1252"))
+    assert main(["apply", "--root", str(tmp_path)]) == 0
+    assert (tmp_path / "f.txt").read_bytes() == "gęślą\n".encode()
+    monkeypatch.setattr(sys, "stdin", io.StringIO(patch))
+    assert main(["check", "--root", str(tmp_path)]) == 0
+
+
+def test_command_line_mistakes(tmp_path, capsys):
+    assert main(["check", str(tmp_path / "none.diff")]) == 2
+    assert "cannot read patch" in capsys.readouterr().err
+    empty = tmp_path / "empty.diff"
+    empty.write_text("prose", encoding="utf-8")
+    assert main(["check", str(empty), "--json"]) == 2
+    assert json.loads(capsys.readouterr().out)["ok"] is False
+    empty.write_text("--- a/x\n+++ b/x\n@@\n-a\n+b\n", encoding="utf-8")
+    assert main(["apply", str(empty), "--root", str(tmp_path / "typo")]) == 2
+    assert "typo" in capsys.readouterr().err
+    with pytest.raises(SystemExit) as stop:
+        main(["check", "--min-similarity", "90"])
+    assert stop.value.code == 2
+    assert "not between 0 and 1" in capsys.readouterr().err
+
+
+def test_json_report_of_rejections(tmp_path, capsys):
+    (tmp_path / "f.py").write_text("value = compute(1)\nx\nx\n", encoding="utf-8")
+    patch = tmp_path / "p.diff"
+    patch.write_text(
+        "--- a/f.py\n+++ b/f.py\n@@\n-value = compute(2)\n+y\n@@ end\n-x\n+z\n", encoding="utf-8")
+    assert main(["check", str(patch), "--root", str(tmp_path), "--json"]) == 1
+    first, second = json.loads(capsys.readouterr().out)["files"][0]["hunks"]
+    assert first["reason"] == "not_found"
+    assert first["closest"]["differences"] == [{"expected": "value = compute(2)", "actual": "value = compute(1)"}]
+    assert second["candidates"] == [2, 3]
+    main(["check", str(patch), "--root", str(tmp_path)])
+    out = capsys.readouterr().out
+    assert "expected: value = compute(2)" in out and "in file:  value = compute(1)" in out
+    assert "change 2 of 2 (end)" in out and "It fits at lines 2, 3." in out

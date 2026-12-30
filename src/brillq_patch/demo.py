@@ -128,14 +128,15 @@ def run() -> int:
 
     heading("The same patch, three tools")
     result = apply_to_text(SOURCE, MODEL_OUTPUT, path="pricing.py")
-    _other_tool("git apply", ["git", "apply", "--recount", "--ignore-whitespace", "change.diff"], result.text)
-    _other_tool("GNU patch", ["patch", "-p1", "--batch", "-i", "change.diff"], result.text)
+    intended = result.text or ""
+    _other_tool("git apply", ["git", "apply", "--recount", "--ignore-whitespace", "change.diff"], intended)
+    _other_tool("GNU patch", ["patch", "-p1", "--batch", "-i", "change.diff"], intended)
     applied = sum(h.status.value == "applied" for h in result.hunks)
     restored = sum("plain characters restored" in h.message for h in result.hunks)
     ok(f"{'brillq-patch':<13} {applied} changes applied where they belong" +
        (", curled quotes restored in the new lines" if restored else ""))
     say()
-    for line in difflib.unified_diff(SOURCE.splitlines(), result.text.splitlines(), lineterm="", n=0):
+    for line in difflib.unified_diff(SOURCE.splitlines(), intended.splitlines(), lineterm="", n=0):
         if line.startswith(("---", "+++", "@@")):
             continue
         say("    " + paint(line, "green" if line.startswith("+") else "red"))
@@ -148,8 +149,8 @@ def run() -> int:
     refused = apply_to_text(SOURCE, AMBIGUOUS, path="pricing.py")
     quote("\n".join(_file_lines(refused)).replace("(no file name)", "pricing.py"), "yellow")
 
-    verdict("2,700 damaged patches: 98.6% applied, 0 files changed in the wrong way.")
-    say("git apply on the same patches: 53.4% applied, 112 files changed in the wrong way.")
+    verdict("2,700 damaged patches: 99.2% applied, 1 file changed in the wrong way.")
+    say("git apply on the same patches: 53.4% applied, 95 files changed in the wrong way.")
     say(paint("Measured with bench/run_bench.py in the repository; the table is in the README.", "dim"))
     try_it("brillq-patch check change.diff --root .", "brillq-patch apply change.diff --root .")
     return 0 if result.ok and not refused.ok else 1
