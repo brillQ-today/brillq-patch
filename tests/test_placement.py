@@ -329,6 +329,16 @@ def test_blank_unchanged_lines_at_the_edges_need_not_stand_in_the_file():
     assert apply_to_text(at_end.text, "@@ -4,3 +4,4 @@\n def g():\n     pass\n+    return\n \n").text == at_end.text
 
 
+def test_blank_line_and_text_after_the_last_change_are_ignored_together():
+    text = "def f():\n    a = 1\n    return a\ndef g():\n    pass\n"
+    patch = "@@ -4,9 +4,9 @@\n def g():\n-    pass\n+    return f() + 1\n \n[end of a.py]\n"
+    result = apply_to_text(text, patch)
+    assert result.text == text.replace("pass", "return f() + 1")
+    assert "1 blank unchanged line(s)" in result.hunks[0].message
+    assert "1 trailing line(s)" in result.hunks[0].message
+    assert apply_to_text(result.text, patch).status is Status.ALREADY_APPLIED
+
+
 def test_blank_edges_do_not_hide_that_nothing_else_shows_the_place():
     refused("a\nb\n", "@@ -1,2 +1,3 @@\n \n+x\n \n", Reason.NOT_FOUND)
     refused("a\nb\na\nb\n", "@@ -9,3 +9,3 @@\n \n-a\n+x\n b\n \n", Reason.NOT_FOUND)
