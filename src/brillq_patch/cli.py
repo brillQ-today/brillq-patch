@@ -83,11 +83,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 def _main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
-    try:
-        text = _read_patch(args.patch)
-    except OSError as error:
-        echo(f"brillq-patch: cannot read patch: {error}", file=sys.stderr)
-        return 2
+    text = _read_patch(args.patch)
     dry_run = args.command == "check" or getattr(args, "dry_run", False)
     before: dict[str, str] = {}
     try:

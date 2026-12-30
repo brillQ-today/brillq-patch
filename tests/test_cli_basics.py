@@ -108,7 +108,7 @@ def test_patch_from_standard_input_is_read_as_utf_8(tmp_path, monkeypatch):
 
 def test_command_line_mistakes(tmp_path, capsys):
     assert main(["check", str(tmp_path / "none.diff")]) == 2
-    assert "cannot read patch" in capsys.readouterr().err
+    assert "no such file or folder" in capsys.readouterr().err
     empty = tmp_path / "empty.diff"
     empty.write_text("prose", encoding="utf-8")
     assert main(["check", str(empty), "--json"]) == 2
@@ -136,3 +136,10 @@ def test_json_report_of_rejections(tmp_path, capsys):
     out = capsys.readouterr().out
     assert "expected: value = compute(2)" in out and "in file:  value = compute(1)" in out
     assert "change 2 of 2 (end)" in out and "It fits at lines 2, 3." in out
+
+
+def test_a_missing_file_and_a_folder_in_its_place_are_named_in_one_line(tmp_path, capsys):
+    for path, words in ((str(tmp_path / "none"), "no such file or folder: "), (str(tmp_path), "is a folder, a file is expected")):
+        assert main(["check", path]) == 2
+        out, error = capsys.readouterr()
+        assert out == "" and error.startswith(f"{PROG}: ") and words in error and error.count("\n") == 1
