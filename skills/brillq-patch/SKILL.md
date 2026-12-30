@@ -2,7 +2,7 @@
 name: brillq-patch
 description: Apply code edits to files safely with the brillq-patch command. Use when a unified diff, SEARCH/REPLACE blocks or a *** Begin Patch block must be written to a project, when git apply or patch rejects a diff, or when an edit should be checked before any file changes.
 license: Apache-2.0
-compatibility: Requires Python 3.10+ and the brillq-patch package (pip install brillq-patch).
+compatibility: Requires Python 3.10+ and the brillq-patch package (pip install git+https://github.com/brillQ824/brillq-patch).
 ---
 
 # Applying edits with brillq-patch

@@ -10,9 +10,11 @@
 <p align="center"><b>Applies the patches models actually write. When in doubt, it changes nothing.</b></p>
 
 <p align="center">
+  <a href="https://github.com/brillQ824/brillq-patch/actions/workflows/ci.yml"><img alt="Status of the tests on Linux, macOS and Windows" src="https://img.shields.io/github/actions/workflow/status/brillQ824/brillq-patch/ci.yml?branch=main&style=flat-square&labelColor=2A2F35&logo=github&logoColor=white&label=tests%20on%20Linux%20%C2%B7%20macOS%20%C2%B7%20Windows"></a>
+  <a href="https://github.com/brillQ824/brillq-patch/tree/coverage"><img alt="Share of the code that the tests run" src="https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2FbrillQ824%2Fbrillq-patch%2Fcoverage%2Fbadge.json&style=flat-square&labelColor=2A2F35"></a>
+  <br>
   <img alt="Python 3.10 or newer" src="https://img.shields.io/badge/python-3.10%2B-C9971C?style=flat-square&labelColor=2A2F35&logo=python&logoColor=white">
   <img alt="No dependencies" src="https://img.shields.io/badge/dependencies-none-C9971C?style=flat-square&labelColor=2A2F35">
-  <img alt="Tested on Linux, macOS and Windows" src="https://img.shields.io/badge/tested%20on-Linux%20%C2%B7%20macOS%20%C2%B7%20Windows-C9971C?style=flat-square&labelColor=2A2F35">
   <img alt="damaged patches: 99.2% applied · 1 of 2,700 wrong" src="https://img.shields.io/badge/damaged%20patches-99.2%25%20applied%20%C2%B7%201%20of%202%2C700%20wrong-C9971C?style=flat-square&labelColor=2A2F35">
   <a href="LICENSE"><img alt="Licence: Apache 2.0" src="https://img.shields.io/badge/licence-Apache%202.0-C9971C?style=flat-square&labelColor=2A2F35"></a>
 </p>
@@ -39,7 +41,7 @@
 ## 🚀 Quick start
 
 ```bash
-pip install brillq-patch
+pip install git+https://github.com/brillQ824/brillq-patch
 brillq-patch demo
 ```
 
@@ -132,7 +134,7 @@ brillQ Patch applied 99.2% of the patches correctly and changed one file in a wa
 ## 📦 Install
 
 ```bash
-pip install brillq-patch
+pip install git+https://github.com/brillQ824/brillq-patch
 ```
 
 Python 3.10 or newer, no dependencies.
@@ -251,4 +253,3 @@ Contact: hello@brillq.today
 ## 🔗 Links
 
 - [brillq.today](https://brillq.today)
-- [PyPI](https://pypi.org/project/brillq-patch/)
