@@ -25,6 +25,7 @@ GIT_HEADER = re.compile(r"^diff --git (.+)$")
 GIT_PATHS = re.compile(r'^("(?:\\.|[^"\\])*"|\S+) ("(?:\\.|[^"\\])*"|\S+)$')
 COMBINED_HUNK = re.compile(r"^@@@+ -\d")
 BINARY = re.compile(r"^(Binary files .+ differ|GIT binary patch)$")
+GIT_VERSION = re.compile(r"^\d+\.\d+[\w.]*( \(.*\))?\s*$")
 ESCAPE = re.compile(rb"\\([0-7]{3}|.)")
 ESCAPED = {b"a": b"\a", b"b": b"\b", b"f": b"\f", b"n": b"\n", b"r": b"\r", b"t": b"\t", b"v": b"\v"}
 FILE_NAME = re.compile(r"\w\.[A-Za-z0-9]{1,8}$")
@@ -217,6 +218,13 @@ def _counts_met(ops: list[Op], old_len: int | None, new_len: int | None) -> bool
     return old == old_len and new == new_len
 
 
+def _ends_mail(lines: list[str], at: int) -> bool:
+    """Whether only the version of git follows the ``-- `` at ``at``, as in a mail of git format-patch."""
+    after = [line for line in lines[at + 1 : at + 5] if line.strip()]
+    return bool(after) and GIT_VERSION.match(after[0]) is not None and (
+        len(after) == 1 or after[1].startswith("From "))
+
+
 def _trim_to_counts(ops: list[Op], old_len: int | None, new_len: int | None) -> int:
     """Return how many ops the header counts describe, or len(ops) if unclear."""
     if old_len is None or new_len is None:
@@ -368,7 +376,7 @@ def parse_unified(text: str) -> Patch:
             index += 1
             continue
         if ops is not None and header is not None:
-            if line == "-- " and _counts_met(ops, header[1], header[2]):
+            if line == "-- " and (_counts_met(ops, header[1], header[2]) or _ends_mail(lines, index)):
                 close_hunk()  # the signature that ends a mail written by git format-patch
             elif line.startswith("\\"):
                 if ops:

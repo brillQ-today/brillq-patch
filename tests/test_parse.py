@@ -167,6 +167,9 @@ def test_fenced_block_without_header_takes_the_file_named_above_it():
 def test_signature_of_a_mailed_patch_is_not_a_removal():
     text = "--- a/x\n+++ b/x\n@@ -1,2 +1,2 @@\n a\n-b\n+B\n-- \n2.43.0\n\n"
     assert parse_patch(text).files[0].hunks[0].before == ("a", "b")
+    miscounted = text.replace("-1,2 +1,2", "-1,3 +1,3")
+    assert parse_patch(miscounted).files[0].hunks[0].before == ("a", "b")
+    assert parse_patch(miscounted.replace("2.43.0\n\n", " c\n")).files[0].hunks[0].before == ("a", "b", "- ", "c")
 
 
 def test_combined_diff_is_refused():
