@@ -28,6 +28,8 @@ class Reason(str, enum.Enum):
     NO_PATH = "no_path"
     DECODE_ERROR = "decode_error"
     HUNK_REJECTED = "hunk_rejected"
+    NO_CHANGES = "no_changes"
+    UNSUPPORTED = "unsupported"
 
 
 @dataclass(frozen=True)
@@ -82,7 +84,9 @@ class FileEdit:
     """All changes to one file.
 
     ``kind`` is ``"update"``, ``"add"`` or ``"delete"``. ``new_path`` is set
-    when an update also renames the file.
+    when an update also renames the file. ``problem`` is set when the patch asks
+    for something that cannot be carried out, so that the edit is rejected
+    instead of being left out silently.
     """
 
     kind: str
@@ -93,6 +97,7 @@ class FileEdit:
     old_no_newline: bool = False
     new_no_newline: bool = False
     path_candidates: tuple[str, ...] = ()
+    problem: tuple[Reason, str] | None = None
 
 
 @dataclass(frozen=True)

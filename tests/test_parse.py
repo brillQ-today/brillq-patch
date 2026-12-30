@@ -115,3 +115,134 @@ def test_apply_patch_format():
     hunk = files[1].hunks[0]
     assert hunk.anchors == ("class App", "def run(self):")
     assert hunk.at_eof
+
+
+def test_first_edit_decides_the_format_not_what_it_contains():
+    block = " src/app.py\n <<<<<<< SEARCH\n a\n =======\n b\n >>>>>>> REPLACE\n"
+    assert detect_format("--- a/README.md\n+++ b/README.md\n@@ -1,7 +1,7 @@\n" + block + "-End\n+Finish\n") == "unified"
+    inner = "*** Begin Patch\n*** Delete File: x\n*** End Patch\n"
+    text = f"doc.md\n<<<<<<< SEARCH\n{inner}=======\ny\n>>>>>>> REPLACE\n"
+    assert detect_format(text) == "search_replace"
+
+
+def test_byte_order_mark_before_the_patch():
+    assert parse_patch("\ufeff--- a/x\n+++ b/x\n@@\n-a\n+b\n").files[0].path == "x"
+
+
+def test_every_begin_patch_block_is_read():
+    one = "*** Begin Patch\n*** Update File: {0}\n@@\n-1\n+2\n"
+    end = "*** End Patch\n"
+    patch = parse_patch(one.format("a") + end + "text\n" + one.format("b") + one.format("c") + end)
+    assert [edit.path for edit in patch.files] == ["a", "b", "c"]
+    assert patch.warnings == ("missing *** End Patch line",)
+    bare = parse_patch("*** Update File: a\n@@\n-1\n+2\n")
+    assert bare.warnings == ("missing *** Begin Patch line", "missing *** End Patch line")
+
+
+def test_text_after_an_unclosed_added_file_is_not_content():
+    patch = parse_patch("```\n*** Begin Patch\n*** Add File: x\n+hi\n\n+there\n```\nThat is all.\n")
+    assert patch.files[0].hunks[0].after == ("hi", "", "there")
+    closed = parse_patch("*** Begin Patch\n*** Add File: x\n+hi\nplain\n\n*** End Patch\n")
+    assert closed.files[0].hunks[0].after == ("hi", "plain")
+    without = parse_patch("*** Begin Patch\n*** Add File: x\nhi\nplain\n*** End Patch\n")
+    assert without.files[0].hunks[0].after == ("hi", "plain")
+
+
+def test_last_fenced_block_may_be_unclosed():
+    block = "```diff\n--- a/{0}\n+++ b/{0}\n@@ -1 +1 @@\n-1\n+2\n"
+    patch = parse_patch(block.format("a") + "```\ntext\n" + block.format("b"))
+    assert [edit.path for edit in patch.files] == ["a", "b"]
+
+
+def test_fenced_block_without_header_takes_the_file_named_above_it():
+    first = "```diff\n--- a/src/a.py\n+++ b/src/a.py\n@@\n-1\n+2\n```\n"
+    second = "```diff\n@@\n-3\n+4\n```\n"
+    assert [e.path for e in parse_patch(first + "**src/b.py**\n" + second).files] == ["src/a.py", "src/b.py"]
+    named = "The same is needed in src/b.py and it goes there:\n"
+    assert [e.path for e in parse_patch(first + named + second).files] == ["src/a.py", None]
+    more = parse_patch(first + "And a second place:\n" + second)
+    assert [len(e.hunks) for e in more.files] == [2]
+
+
+def test_signature_of_a_mailed_patch_is_not_a_removal():
+    text = "--- a/x\n+++ b/x\n@@ -1,2 +1,2 @@\n a\n-b\n+B\n-- \n2.43.0\n\n"
+    assert parse_patch(text).files[0].hunks[0].before == ("a", "b")
+
+
+def test_combined_diff_is_refused():
+    with pytest.raises(PatchParseError, match="Combined"):
+        parse_patch("diff --cc x\n--- a/x\n+++ b/x\n@@@ -1,2 -1,2 +1,2 @@@\n  a\n- old\n++new\n")
+
+
+def test_edits_without_changes_are_kept_as_problems():
+    cut = parse_patch("--- a/x\n+++ b/x\n@@\n-a\n+b\n--- a/y\n+++ b/y\n")
+    assert cut.files[1].problem is not None
+    empty = parse_patch("*** Begin Patch\n*** Update File: x\n*** End Patch\n")
+    assert empty.files[0].problem is not None
+    with pytest.raises(PatchParseError, match="no hunks"):
+        parse_patch("--- a/x\n+++ b/x\n")
+    with pytest.raises(PatchParseError, match="no file operations"):
+        parse_patch("*** Begin Patch\n*** End Patch\n")
+
+
+def test_file_modes_and_foreign_binary_lines_are_reported():
+    text = (
+        "Binary files a/i.png and b/i.png differ\n"
+        "diff --git a/run me b/run me\nold mode 100644\nnew mode 100755\n"
+        "diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1 +1 @@\n-1\n+2\n"
+    )
+    patch = parse_patch(text)
+    assert [edit.path for edit in patch.files] == ["x"]
+    assert patch.warnings == (
+        "not applied: Binary files a/i.png and b/i.png differ", "the file mode of run me is not set")
+
+
+def test_rename_with_spaces_in_the_names():
+    text = "diff --git a/old name b/a new name\nsimilarity index 100%\nrename from old name\nrename to a new name\n"
+    edit = parse_patch(text).files[0]
+    assert (edit.path, edit.new_path) == ("old name", "a new name")
+
+
+def search_replace(search: str, replace: str, above: str = "r.md\n", width: int = 7) -> str:
+    return f"{above}{'<' * width} SEARCH\n{search}{'=' * width}\n{replace}{'>' * width} REPLACE\n"
+
+
+def test_underlined_heading_is_not_the_divider():
+    hunk = parse_patch(search_replace("Title\n=====\nold\n", "Title\n=====\nnew\n")).files[0].hunks[0]
+    assert hunk.before == ("Title", "=====", "old") and hunk.after == ("Title", "=====", "new")
+    longer = parse_patch(search_replace("Changes\n=======\n", "News\n=======\n", width=9)).files[0].hunks[0]
+    assert longer.before == ("Changes", "=======")
+    with pytest.raises(PatchParseError, match="longer markers"):
+        parse_patch(search_replace("Changes\nold\n", "Changes\n=======\nnew\n"))
+    uneven = parse_patch("r.md\n<<<<<<< SEARCH\na\n=====\nb\n>>>>>>> REPLACE\n").files[0].hunks[0]
+    assert uneven.before == ("a",)
+
+
+@pytest.mark.parametrize("text", [
+    "a.py\n<<<<<<< SEARCH\nx\n>>>>>>> REPLACE\n",
+    "a.py\n<<<<<<< SEARCH\nx\n=======\ny\n<<<<<<< SEARCH\nz\n=======\nw\n>>>>>>> REPLACE\n",
+])
+def test_broken_search_replace_blocks_are_errors(text):
+    with pytest.raises(PatchParseError):
+        parse_patch(text)
+
+
+@pytest.mark.parametrize(("above", "path"), [
+    ("Create docs/new.md:\n", "docs/new.md"),
+    ("Then edit the file `src/my_app.py` like this, as we discussed:\n", "src/my_app.py"),
+    ("```python src/app.py\n", "src/app.py"),
+    ("```python:src/app.py\n", "src/app.py"),
+    ("My Notes.txt\n", "My Notes.txt"),
+    ("```{.python}\n", None),
+    ("Here is the change you asked me for:\n", None),
+])
+def test_file_name_above_a_search_block(above, path):
+    assert parse_patch(search_replace("a\n", "b\n", above)).files[0].path == path
+
+
+def test_file_name_is_inherited_only_when_the_text_names_no_other():
+    first = search_replace("a\n", "b\n", "src/a.py\n")
+    plain = parse_patch(first + search_replace("c\n", "d\n", "Use os.path in the second place too:\n"))
+    assert [(e.path, len(e.hunks)) for e in plain.files] == [("src/a.py", 2)]
+    other = parse_patch(first + search_replace("c\n", "d\n", "And the same in src/b.py, which needs it too:\n"))
+    assert [e.path for e in other.files] == ["src/a.py", None]
