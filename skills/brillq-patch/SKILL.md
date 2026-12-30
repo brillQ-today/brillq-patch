@@ -31,7 +31,7 @@ brillq-patch applies an edit only when every change fits exactly one place in th
 
 - Copy unchanged and removed lines from the current file, not from memory.
 - Give two or three unchanged lines around every change.
-- Prefer one change per place; do not overlap changes.
+- Prefer one change per place. Changes may share unchanged lines, but two of them must not alter the same line.
 - For a new file use `--- /dev/null` and `+++ b/path`, or `*** Add File: path`.
 - Line numbers in `@@` headers are optional. They only help to choose between identical places.
 

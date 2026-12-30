@@ -66,6 +66,7 @@ GitHub runs the same checks for every pull request, on Linux with Python 3.10 to
 | [`parse.py`](src/brillq_patch/parse.py) | Tolerant parsers for the three edit formats models produce |
 | [`visual.py`](src/brillq_patch/visual.py) | The picture and the report of a patch: where the model said each change goes, and where it really belongs |
 | [`bench/`](bench) | the measurements behind the figures in the README |
+| [`validation/`](validation) | measurements on data made by others |
 | [`skills/`](skills) | the skill that teaches coding agents to use the library |
 | [`tests/`](tests) | the tests; `test_console.py` and `test_report.py` are the same in every brillQ library |
 | `_console.py`, `_stage.py` | terminal output and drawing, the same files in all ten brillQ libraries: please open an issue before you change them |

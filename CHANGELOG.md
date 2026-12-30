@@ -12,6 +12,7 @@ First public release.
 - Feedback text for the model and a JSON report.
 - `brillq-patch apply` and `brillq-patch check` commands.
 - Benchmark against `git apply` and GNU `patch` in `bench/`.
+- Measured on 1,778 patches that six language models wrote for SWE-bench Lite (`validation/`).
 - Agent Skill in `skills/brillq-patch`.
 - `brillq-patch demo`: a tour on built-in sample data that needs no setup, and an overview when the command is run without arguments.
 - Coloured output on terminals (switched off by `NO_COLOR`), one-line messages instead of tracebacks for wrong input, and `python -m brillq_patch` as a second way to start the tool.
