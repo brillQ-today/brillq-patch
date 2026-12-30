@@ -93,6 +93,8 @@ The first line is [measured on data made by others](#-measured-on-data-made-by-o
 
 <p align="center">
   <picture>
+    <source media="(max-width: 700px) and (prefers-color-scheme: dark)" srcset="docs/measured-phone-dark.svg">
+    <source media="(max-width: 700px)" srcset="docs/measured-phone-light.svg">
     <source media="(prefers-color-scheme: dark)" srcset="docs/measured-dark.svg">
     <img src="docs/measured-light.svg" alt="All 439 patches that quote the file in one place come out as they ask. Files as the patch asks (439 patches that quote the file in one place): brillQ Patch 100.0%, GNU patch 82.9%, git apply 75.9%. Applied, but not as asked (patches that misquote the file, read by hand): brillQ Patch, 15 read 0.0%, GNU patch, 40 read 72.5%. Refused: 377 of 392 patches that misquote the file. Nothing is changed, and the model learns which lines to send again." width="100%">
   </picture>
