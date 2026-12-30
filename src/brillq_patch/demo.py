@@ -17,6 +17,7 @@ from ._console import (
     ok,
     paint,
     quote,
+    save_report,
     say,
     sym,
     title,
@@ -26,6 +27,7 @@ from ._console import (
 )
 from .apply import apply_to_text
 from .feedback import _file_lines
+from .model import PatchResult
 
 NAME = "brillQ Patch"
 TAGLINE = "Applies the patches models actually write. When in doubt, it changes nothing."
@@ -117,7 +119,7 @@ def _other_tool(label: str, command: list[str], intended: str) -> None:
         bad(f"{label:<13} changed the file, but not as intended (exit code {done.returncode})")
 
 
-def run() -> int:
+def run(report: str | None = None) -> int:
     title(NAME, TAGLINE, "demo")
     say("A model was asked to stop negative quantities in pricing.py. Its patch arrived like this:")
     say()
@@ -152,5 +154,12 @@ def run() -> int:
     verdict("2,700 damaged patches: 99.2% applied, 1 file changed in the wrong way.")
     say("git apply on the same patches: 53.4% applied, 95 files changed in the wrong way.")
     say(paint("Measured with bench/run_bench.py in the repository; the table is in the README.", "dim"))
+    if report:
+        from . import visual
+
+        texts = {"pricing.py": SOURCE}
+        refused.path = "pricing.py"
+        doubtful = PatchResult("unified", [refused])
+        save_report(report, visual.draw(doubtful, texts), visual.report(doubtful, texts))
     try_it("brillq-patch check change.diff --root .", "brillq-patch apply change.diff --root .")
     return 0 if result.ok and not refused.ok else 1
