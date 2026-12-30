@@ -502,26 +502,45 @@ def _scale(pairs: list[tuple[str, str] | None]) -> tuple[int, int, int] | None:
     return file_0, patch_0, factor
 
 
-def _nearest(
+def _beside(
     pairs: list[tuple[str, str] | None], kinds: list[str], i: int, kind: str
+) -> list[tuple[str, str]]:
+    """Reference pairs of the given op kind next to op ``i``: the one before it, then the one after it."""
+    found = []
+    for side in (range(i - 1, -1, -1), range(i + 1, len(pairs))):
+        pair = next((pairs[j] for j in side if kinds[j] == kind and pairs[j] is not None), None)
+        if pair is not None:
+            found.append(pair)
+    return found
+
+
+def _reference(
+    pairs: list[tuple[str, str] | None], kinds: list[str], i: int
 ) -> tuple[str, str] | None:
-    """Closest reference pair of the given op kind, looking back first, then forward."""
-    for j in range(i - 1, -1, -1):
-        if kinds[j] == kind and pairs[j] is not None:
-            return pairs[j]
-    for j in range(i + 1, len(pairs)):
-        if kinds[j] == kind and pairs[j] is not None:
-            return pairs[j]
-    return None
+    """The pair whose indentation shift the added line ``i`` follows.
+
+    Removed lines are the model's copy of what the added lines replace, so they come first.
+    Without them the unchanged lines on both sides decide. When these disagree and one stands
+    in the file as deep as the patch shows it, the patch shows the depth of the file here and
+    the other line is damaged.
+    """
+    removed = _majority(pairs, kinds, "-") or next(iter(_beside(pairs, kinds, i, "-")), None)
+    if removed is not None:
+        return removed
+    beside = _beside(pairs, kinds, i, " ")
+    shifts = [_cols(file_ws) - _cols(patch_ws) for file_ws, patch_ws in beside]
+    if len(set(shifts)) < 2:
+        return beside[0] if beside else None
+    return beside[shifts.index(0)] if 0 in shifts else _majority(pairs, kinds, " ") or beside[0]
 
 
 def reindent_ops(hunk: Hunk, window: list[str]) -> list[str | None]:
     """Return, per op, the text to emit for added lines (None for other ops).
 
     Each added line is shifted by the indentation difference measured on the
-    nearest removed line (the model's copy of the lines it replaces), or on the
-    nearest unchanged line when nothing is removed. When the patch indents by a
-    smaller unit than the file, the unit of the file is used.
+    removed lines, or on the unchanged lines next to it when nothing is removed.
+    When the patch indents by a smaller unit than the file, the unit of the file
+    is used.
     """
     pairs: list[tuple[str, str] | None] = []
     pos = 0
@@ -536,14 +555,13 @@ def reindent_ops(hunk: Hunk, window: list[str]) -> list[str | None]:
         else:
             pairs.append(None)
     kinds = [op.kind for op in hunk.ops]
-    common = _majority(pairs, kinds, "-") or _majority(pairs, kinds, " ")
     scale = _scale(pairs)
     result: list[str | None] = []
     for i, op in enumerate(hunk.ops):
         if op.kind != "+":
             result.append(None)
             continue
-        ref = common or _nearest(pairs, kinds, i, "-") or _nearest(pairs, kinds, i, " ")
+        ref = _reference(pairs, kinds, i)
         if ref is None or not op.text.strip():
             result.append(op.text)
             continue

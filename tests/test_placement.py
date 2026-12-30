@@ -359,6 +359,18 @@ def test_line_that_opens_a_block_around_shown_lines_keeps_its_indentation():
         '"""Fit the model."""\n', '"""Fit the model."""\n    if model.ready:\n')
 
 
+def test_added_line_keeps_the_depth_that_the_line_beside_it_confirms():
+    text = "total = add(\n    first,\n    second)\n\n\ndef load(path):\n    with open(path) as f:\n        return f.read()\n"
+    space_lost = "@@ -1,6 +1,7 @@\n total = add(\n    first,\n    second)\n+total += 1\n \n \n def load(path):\n"
+    assert apply_to_text(text, space_lost).text == text.replace("second)\n", "second)\ntotal += 1\n")
+    shown_deeper = (
+        "@@ -6,3 +6,5 @@\n def load(path):\n+    if path is None:\n+        return None\n"
+        "         with open(path) as f:\n             return f.read()\n"
+    )
+    assert apply_to_text(text, shown_deeper).text == text.replace(
+        "def load(path):\n", "def load(path):\n    if path is None:\n        return None\n")
+
+
 def test_hunk_written_twice_is_carried_out_once():
     text = "a\nb\nc\n"
     hunk = "@@ -1,3 +1,4 @@\n a\n b\n+x\n c\n"
