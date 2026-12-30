@@ -11,7 +11,7 @@
   <a href="LICENSE"><img alt="Licence: Apache 2.0" src="https://img.shields.io/badge/licence-Apache%202.0-D22128?logo=apache&logoColor=white"></a>
   <img alt="No dependencies" src="https://img.shields.io/badge/dependencies-none-2EA043">
   <img alt="Tested on Linux, macOS and Windows" src="https://img.shields.io/badge/tested%20on-Linux%20%C2%B7%20macOS%20%C2%B7%20Windows-0969DA?logo=githubactions&logoColor=white">
-  <img alt="damaged patches: 98.6% applied · 0 wrong" src="https://img.shields.io/badge/damaged%20patches-98.6%25%20applied%20%C2%B7%200%20wrong-1B9AAA">
+  <img alt="damaged patches: 99.2% applied · 1 of 2,700 wrong" src="https://img.shields.io/badge/damaged%20patches-99.2%25%20applied%20%C2%B7%201%20of%202%2C700%20wrong-1B9AAA">
 </p>
 
 <p align="center">
@@ -32,7 +32,7 @@ Coding agents change files by sending patches: a description of which lines to r
 
 brillQ Patch applies the patches models actually write. It finds each change by its content rather than by line numbers, and applies it only when it fits exactly one place in the file. When it cannot be sure, it changes nothing and tells the model, in plain words, what to send instead.
 
-On 2,700 damaged patches it applied 98.6% correctly and changed no file in the wrong way, where `git apply` applied 53.4% and changed 112 files in the wrong way (synthetic benchmark, see Results). Use it in any agent that edits files from model output.
+On 2,700 damaged patches it applied 99.2% correctly and changed 1 file in the wrong way, where `git apply` applied 53.4% and changed 95 files in the wrong way (synthetic benchmark, see Results). Use it in any agent that edits files from model output.
 
 ## ✨ What it does
 
@@ -58,31 +58,31 @@ That is all it takes to see it work. The demo runs in about a second on built-in
 
 ## 📊 Results
 
-2,700 damaged patches made from real Python standard library files (18 kinds of damage, 150 cases each, random seed 4242, chosen after the last change to the code). Each cell: correct / rejected / **wrong** (file changed, but not as intended).
+2,700 damaged patches made from the standard library files of Python 3.13.18 (18 kinds of damage, 150 cases each, random seed 4242). Each cell: correct / rejected / **wrong** (file changed, but not as intended).
 
 | Damage | brillQ Patch | git apply | GNU patch |
 |---|---|---|---|
 | none | 150 / 0 / 0 | 150 / 0 / 0 | 150 / 0 / 0 |
-| wrong line numbers | 149 / 1 / 0 | 147 / 2 / **1** | 149 / 0 / **1** |
-| no counts in @@ lines | 147 / 3 / 0 | 0 / 150 / 0 | 0 / 150 / 0 |
-| wrong counts | 150 / 0 / 0 | 150 / 0 / 0 | 75 / 75 / 0 |
+| wrong line numbers | 150 / 0 / 0 | 148 / 2 / 0 | 150 / 0 / 0 |
+| no counts in @@ lines | 148 / 2 / 0 | 0 / 150 / 0 | 0 / 150 / 0 |
+| wrong counts | 150 / 0 / 0 | 150 / 0 / 0 | 76 / 74 / 0 |
 | Markdown fence and prose | 150 / 0 / 0 | 150 / 0 / 0 | 150 / 0 / 0 |
 | missing file headers | 150 / 0 / 0 | 0 / 150 / 0 | 150 / 0 / 0 |
-| context lines without leading space | 148 / 2 / 0 | 127 / 23 / 0 | 1 / 149 / 0 |
-| trailing whitespace | 150 / 0 / 0 | 7 / 143 / 0 | 48 / 102 / 0 |
-| typographic quotes in context lines | 150 / 0 / 0 | 20 / 130 / 0 | 82 / 68 / 0 |
-| indentation shifted | 150 / 0 / 0 | 43 / 0 / **107** | 0 / 149 / **1** |
-| typo in a context line | 150 / 0 / 0 | 24 / 126 / 0 | 97 / 53 / 0 |
-| file changed since the diff | 150 / 0 / 0 | 150 / 0 / 0 | 150 / 0 / 0 |
+| context lines without leading space | 150 / 0 / 0 | 119 / 31 / 0 | 0 / 150 / 0 |
+| trailing whitespace | 150 / 0 / 0 | 3 / 147 / 0 | 45 / 105 / 0 |
+| typographic quotes in context lines | 150 / 0 / 0 | 22 / 128 / 0 | 84 / 66 / 0 |
+| indentation shifted | 150 / 0 / 0 | 58 / 0 / **92** | 0 / 146 / **4** |
+| typo in a context line | 150 / 0 / 0 | 25 / 125 / 0 | 100 / 50 / 0 |
+| file changed since the diff | 149 / 1 / 0 | 150 / 0 / 0 | 150 / 0 / 0 |
 | duplicated block | 150 / 0 / 0 | 150 / 0 / 0 | 150 / 0 / 0 |
-| duplicated block and wrong line numbers | 117 / 33 / 0 | 144 / 2 / **4** | 146 / 0 / **4** |
-| similar block and a typo | 150 / 0 / 0 | 30 / 120 / 0 | 90 / 60 / 0 |
+| duplicated block and wrong line numbers | 131 / 18 / **1** | 144 / 3 / **3** | 147 / 0 / **3** |
+| similar block and a typo | 150 / 0 / 0 | 23 / 127 / 0 | 108 / 42 / 0 |
 | CRLF patch for an LF file | 150 / 0 / 0 | 150 / 0 / 0 | 150 / 0 / 0 |
 | no trailing context and counts one line short | 150 / 0 / 0 | 0 / 150 / 0 | 0 / 150 / 0 |
 | typographic quotes in every line, added lines too | 150 / 0 / 0 | 0 / 150 / 0 | 0 / 150 / 0 |
-| **all** | **2,661 / 39 / 0** | **1,442 / 1,146 / 112** | **1,588 / 1,106 / 6** |
+| **all** | **2,678 / 21 / 1** | **1,442 / 1,163 / 95** | **1,610 / 1,083 / 7** |
 
-brillQ Patch applied 98.6% of the patches correctly and never changed a file in a way other than intended. `git apply` (run with `--recount --ignore-whitespace`) applied 53.4% and silently damaged 112 files; GNU `patch` (default fuzz) applied 58.8% and damaged 6. Of the 39 patches brillQ Patch refused, 37 fit more than one place in the file while their line numbers were wrong or missing, so the patch alone does not prove which place was meant; the other tools guess there and are sometimes wrong. The remaining 2 had lost the leading space of their context lines and could not be located with certainty. Reproduce with `python bench/run_bench.py --seed 4242`.
+brillQ Patch applied 99.2% of the patches correctly and changed one file in a way other than intended: there the wrong line number was, by coincidence, the exact line of an identical copy of the block, which nothing in the patch gives away. `git apply` (run with `--recount --ignore-whitespace`) applied 53.4% and silently damaged 95 files; GNU `patch` (default fuzz) applied 59.6% and damaged 7. All 21 patches brillQ Patch refused fit more than one place in the file while their line numbers were wrong or missing, so the patch alone does not prove which place was meant; the other tools guess there and are sometimes wrong. Reproduce with `python bench/run_bench.py --seed 4242`; the sample is drawn from the files of the installed Python, so another build gives slightly different counts.
 
 ## 📦 Install
 
@@ -104,7 +104,7 @@ brillq-patch apply change.diff --root .     # apply all changes or none
 cat change.diff | brillq-patch apply --json # read stdin, print a JSON report
 ```
 
-Exit code 0 means every change was applied or was already present, 1 means at least one change was rejected (and nothing was written), 2 means the input holds no patch.
+Exit code 0 means every change was applied or was already present, 1 means at least one change was rejected (and nothing was written), 2 means the input holds no usable patch or an option is wrong.
 
 Python:
 
@@ -162,7 +162,7 @@ Each change is located by its content. The search goes through five tiers and st
 4. indentation ignored, then the file's indentation is applied to the new lines;
 5. similarity of at least 0.9 on average, with stricter rules for lines being removed.
 
-If a tier finds the change in several places, an anchor line, the end of file marker or the line number from the `@@` header may decide, but only when one place is clearly closest. Otherwise the change is rejected as ambiguous. Changes in one file must not overlap and are applied together or not at all.
+If a tier finds the change in several places, an anchor line, the end of file marker or the line number from the `@@` header may decide, the number only when it is exact or one place is by far the closest. Otherwise the change is rejected as ambiguous. Changes in one file must not overlap and are applied together or not at all.
 
 Patches that passed through a chat window often arrive with curled quotes, long dashes and non-breaking spaces in every line, the new lines included. When the patch shows such a character where the file has the plain one, the same kind of character is restored in the lines being added, so `print(“hello”)` does not end up in your code. Curled quotes and non-breaking spaces that the file uses nowhere are restored as well, unless the change is exactly about them (the plain line is replaced by its typographic version) or the patch's own plain quotes show that it arrived intact. Every restoration is reported with the change.
 
@@ -176,7 +176,9 @@ File safety: paths are resolved inside the project root (no `..`, no absolute pa
 
 - Text files in UTF-8 only.
 - A change that only adds lines and has no unchanged lines around it is placed only with an anchor, at the end of file marker, in an empty file, or with `--trust-line-numbers`.
-- Writes across several files are prepared first and then renamed one by one; a failure of the operating system between two renames can leave the first files changed.
+- Two identical places are told apart by an exact line number. If the number is wrong and happens to name the other copy, the change goes there.
+- Writes across several files are prepared first and then renamed one by one. An error on the way puts the originals back; only a killed process or a power failure between two renames can leave the first files changed.
+- File copies, binary changes and merge diffs (`@@@`) are refused, and changes of the file mode are reported but not made.
 
 ## 📄 Licence
 
