@@ -469,10 +469,12 @@ def _render(columns: int, tabs: bool, tab: int = TAB) -> str:
 def _majority(
     pairs: list[tuple[str, str] | None], kinds: list[str], kind: str
 ) -> tuple[str, str] | None:
-    """A reference pair whose indentation shift is shared by most lines of ``kind``.
+    """A reference pair whose indentation shift is shared by the lines of ``kind``, all but one at most.
 
     One damaged line (for example a context line that lost a space) must not
-    decide the indentation of every added line.
+    decide the indentation of every added line. When more lines disagree there is
+    no common shift: a model that wraps lines in a new block shows them indented
+    deeper, and the line that opens the block stays where the lines before it are.
     """
     refs = [pair for pair, k in zip(pairs, kinds) if k == kind and pair is not None]
     if not refs:
@@ -481,7 +483,7 @@ def _majority(
     for file_ws, patch_ws in refs:
         shifts.setdefault(_cols(file_ws) - _cols(patch_ws), []).append((file_ws, patch_ws))
     best = max(shifts.values(), key=len)
-    if len(best) * 2 > len(refs):
+    if len(best) * 2 > len(refs) and len(best) >= len(refs) - 1:
         return best[0]
     return None
 

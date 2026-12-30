@@ -346,6 +346,19 @@ def test_hunk_that_changes_nothing_does_not_hold_up_the_others():
     refused(text, "@@ -7,2 +7,2 @@\n not\n there\n", Reason.NOT_FOUND)
 
 
+def test_line_that_opens_a_block_around_shown_lines_keeps_its_indentation():
+    text = (
+        'def fit(model, x, weight=None):\n    """Fit the model."""\n    if weight is not None:\n'
+        "        model.fit(x, weight)\n    else:\n        model.fit(x)\n    return model\n"
+    )
+    patch = (
+        '@@ -1,5 +1,6 @@\n def fit(model, x, weight=None):\n     """Fit the model."""\n+    if model.ready:\n'
+        "         if weight is not None:\n             model.fit(x, weight)\n         else:\n"
+    )
+    assert apply_to_text(text, patch).text == text.replace(
+        '"""Fit the model."""\n', '"""Fit the model."""\n    if model.ready:\n')
+
+
 def test_hunk_written_twice_is_carried_out_once():
     text = "a\nb\nc\n"
     hunk = "@@ -1,3 +1,4 @@\n a\n b\n+x\n c\n"
