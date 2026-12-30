@@ -124,7 +124,3 @@ def main(argv: list[str] | None = None) -> int:
     from . import demo
 
     return run_cli(_main, "brillq-patch", argv, intro=demo.intro, demo=demo.run)
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())
