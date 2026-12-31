@@ -4,7 +4,7 @@ brillQ Patch writes what a model proposes into your files. A security problem he
 
 ## Report a vulnerability
 
-Please do not open a public issue for it. Write to [hello@brillq.today](mailto:hello@brillq.today?subject=Security%20of%20brillq-patch), or use **Report a vulnerability** on the [security page](https://github.com/brillQ824/brillq-patch/security) where GitHub shows that button.
+Please do not open a public issue for it. Write to [hello@brillq.today](mailto:hello@brillq.today?subject=Security%20of%20brillq-patch), or use **Report a vulnerability** on the [security page](https://github.com/brillQ-today/brillq-patch/security) where GitHub shows that button.
 
 A good report names the commit or version you used, the smallest input that shows the problem (made-up data, please), what happens, and what an attacker gains by it.
 
@@ -36,7 +36,7 @@ In every brillQ library also: a report page that runs a script or loads somethin
 
 ## Known limits
 
-These follow from how the library works. They are not vulnerabilities, and the [README](README.md) has more of them; ideas for narrowing them are welcome as ordinary [issues](https://github.com/brillQ824/brillq-patch/issues).
+These follow from how the library works. They are not vulnerabilities, and the [README](README.md) has more of them; ideas for narrowing them are welcome as ordinary [issues](https://github.com/brillQ-today/brillq-patch/issues).
 
 - **It applies the change that the patch describes; whether the change is good is for your review.** A patch can change any text file in the root folder, build scripts and CI settings included.
 - **Two identical places are told apart by an exact line number.** When the number is wrong and happens to name the other copy, the change goes there.
@@ -44,4 +44,4 @@ These follow from how the library works. They are not vulnerabilities, and the [
 
 ## Where the code comes from
 
-Install brillQ Patch from [this repository](https://github.com/brillQ824/brillq-patch). A package called `brillq-patch` in a place that this repository does not link to is not ours.
+Install brillQ Patch from [this repository](https://github.com/brillQ-today/brillq-patch). A package called `brillq-patch` in a place that this repository does not link to is not ours.

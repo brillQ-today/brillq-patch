@@ -7,7 +7,7 @@ body:
       value: |
         Thank you for telling us. The patch as the model wrote it, and the file it is meant for (shortened is fine), make a complete report.
 
-        Please use made-up data. A security problem does not belong here: [SECURITY.md](https://github.com/brillQ824/brillq-patch/blob/main/SECURITY.md) says how to report it.
+        Please use made-up data. A security problem does not belong here: [SECURITY.md](https://github.com/brillQ-today/brillq-patch/blob/main/SECURITY.md) says how to report it.
   - type: textarea
     id: example
     attributes:
