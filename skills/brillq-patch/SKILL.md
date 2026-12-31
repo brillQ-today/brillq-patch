@@ -22,14 +22,14 @@ brillq-patch applies an edit only when every change fits exactly one place in th
    ```
 4. If a change is rejected, read the message for that change and resend only that change:
    - "not found": copy the lines to replace exactly from the file as it is now. Read the file again if it may have changed.
-   - "occur N times" or "similar to more than one place": add two or three unchanged lines before or after the change so it fits one place.
+   - "occur N times" or "similar to more than one place": add two or three unchanged lines before or after the change so it fits one place. "With other white space" means that the same lines also stand at another depth.
    - "only adds lines": include the unchanged lines just above the insertion point.
    - "already present": nothing to do, the file already contains the change.
 5. Use `--json` when a program reads the result. Exit code 0: applied or already present. 1: rejected, nothing written. 2: no patch found.
 
 ## Writing edits that apply on the first try
 
-- Copy unchanged and removed lines from the current file, not from memory.
+- Copy unchanged and removed lines from the current file, not from memory, with their indentation.
 - Give two or three unchanged lines around every change.
 - Prefer one change per place. Changes may share unchanged lines, but two of them must not alter the same line.
 - For a new file use `--- /dev/null` and `+++ b/path`, or `*** Add File: path`.

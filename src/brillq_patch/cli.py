@@ -44,6 +44,7 @@ def _options(args: argparse.Namespace) -> Options:
         fuzzy=not args.no_fuzzy,
         min_similarity=args.min_similarity,
         trust_line_numbers=args.trust_line_numbers,
+        trust_indentation=args.trust_indentation,
         allow_git_dir=args.allow_git_dir,
     )
 
@@ -71,6 +72,9 @@ def build_parser() -> argparse.ArgumentParser:
                          help="minimum similarity for fuzzy matching (default 0.9)")
         cmd.add_argument("--trust-line-numbers", action="store_true",
                          help="place hunks without context at their header line number")
+        cmd.add_argument("--trust-indentation", action="store_true",
+                         help="take lines that stand in the file exactly as shown, even when they also "
+                              "stand elsewhere with other white space")
         cmd.add_argument("--allow-git-dir", action="store_true",
                          help="allow changes inside the .git directory")
         report_option(cmd)

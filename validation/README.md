@@ -29,8 +29,9 @@ The models are Claude 2, Claude 3 Opus, GPT-3.5, GPT-4 (1106) and SWE-Llama with
 
 | 885 patches | git apply | git apply, tolerant | GNU patch | brillQ Patch |
 |---|---:|---:|---:|---:|
-| **439 quote the file in one place:** right | 333 | 255 | 364 | **439** |
-| share | 75.9% (71.6-79.6) | 58.1% (53.4-62.6) | 82.9% (79.1-86.1) | **100.0%** (99.1-100.0) |
+| **439 quote the file in one place:** exactly the file asked for | 333 | 255 | 364 | **430** |
+| share | 75.9% (71.6-79.6) | 58.1% (53.4-62.6) | 82.9% (79.1-86.1) | **97.9%** (96.2-98.9) |
+| right, but with other white space | 0 | 0 | 0 | 9 |
 | wrong files, no error | 0 | 0 | 11 | 0 |
 | refused | 106 | 184 | 64 | 0 |
 | **392 misquote the file:** applied | 0 | 0 | 153 | 15 |
@@ -40,7 +41,7 @@ The models are Claude 2, Claude 3 Opus, GPT-3.5, GPT-4 (1106) and SWE-Llama with
 | **All:** applied as a whole | 334 | 257 | 536 | 475 |
 | share | 37.7% (34.6-41.0) | 29.0% (26.1-32.1) | 60.6% (57.3-63.7) | 53.7% (50.4-56.9) |
 
-- **Right includes 9 with other white space.** There brillQ Patch set the added lines to the depth of the lines around them, where the patch shows another depth.
+- **9 come out with other white space.** There brillQ Patch set the added lines to the depth of the lines around them, where the patch shows another depth. With these the change is right in all 439 (99.1-100.0% by the same interval).
 - **Without anything learned from the first half** the library gets 431 of the 439 right and refuses 8.
 - **GNU patch applies more patches.** Part of them land in the wrong place, and it reports success. In `GPT-3.5/django__django-12589` a line meant for `__subclasscheck__` goes into `__instancecheck__`. In `GPT-3.5/django__django-15996` it makes 3 of 15 changes.
 - The other 29 patches name a file that is not there or ask for nothing.

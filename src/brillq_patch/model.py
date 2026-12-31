@@ -116,7 +116,11 @@ class Patch:
 
 @dataclass(frozen=True)
 class Options:
-    """Tuning knobs. The defaults favour rejecting over guessing."""
+    """Tuning knobs. The defaults favour rejecting over guessing.
+
+    ``trust_indentation`` takes the place where the lines stand exactly as the patch shows them,
+    even when the same lines stand elsewhere with other white space.
+    """
 
     fuzzy: bool = True
     min_similarity: float = 0.9
@@ -127,6 +131,7 @@ class Options:
     hint_radius: int = 60
     hint_separation: int = 100
     trust_line_numbers: bool = False
+    trust_indentation: bool = False
     detect_already_applied: bool = True
     allow_git_dir: bool = False
 

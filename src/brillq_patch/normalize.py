@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import re
-
 # Typographic characters that models often substitute for plain ASCII.
 _PUNCTUATION = {
     "\u2018": "'",
@@ -36,7 +34,6 @@ _PUNCTUATION = {
 }
 _ZERO_WIDTH = dict.fromkeys(map(ord, "\u200b\u200c\u200d\u2060\ufeff"), None)
 _TABLE = str.maketrans({**_PUNCTUATION, **{chr(k): v for k, v in _ZERO_WIDTH.items()}})
-_SPACES = re.compile(r"\s+")
 
 
 def restore_plain(char: str) -> str | None:
@@ -67,7 +64,7 @@ def unicode(line: str) -> str:
 
 def indent(line: str) -> str:
     """Ignore indentation and collapse inner runs of whitespace."""
-    return _SPACES.sub(" ", line.translate(_TABLE)).strip()
+    return " ".join((line if line.isascii() else line.translate(_TABLE)).split())
 
 
 TIERS = (

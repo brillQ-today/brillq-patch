@@ -338,14 +338,12 @@ def _applied_nearer(index: FileIndex, hunk: Hunk, match: Match, options: Options
     if hunk.old_start is None or match.strategy == "line_number" or not _shows_its_result(hunk):
         return None
     expected = hunk.old_start - 1
-    away = abs(match.start - expected)
-    for name, key in TIERS:
-        found = find_all(index, list(hunk.after), name, key)
-        if found:
-            pos = min(found, key=lambda p: abs(p - expected))
-            nearer = abs(pos - expected) + options.hint_tolerance < away
-            return Match(pos, len(hunk.after), name) if nearer else None
-    return None
+    # The place may be deeper than the patch shows, so the white space does not count here.
+    found = find_all(index, list(hunk.after), "indentation", indent)
+    pos = min(found, key=lambda p: abs(p - expected), default=None)
+    if pos is None or abs(pos - expected) + options.hint_tolerance >= abs(match.start - expected):
+        return None
+    return Match(pos, len(hunk.after), "indentation")
 
 
 @dataclass
@@ -366,7 +364,8 @@ def _place(index: FileIndex, hunk: Hunk, number: int, options: Options, among: b
         alternative = _with_prefix_restored(hunk)
         if alternative is not None:
             retry = locate(index, alternative, options)
-            if _rank(retry) < _rank(result):
+            # One more space makes no difference once the indentation is left aside.
+            if _rank(retry) < min(_rank(result), _TIER_RANK["indentation"]):
                 result, hunk = retry, alternative
                 note = "context lines had lost their leading space; restored it"
     if isinstance(result, Miss):

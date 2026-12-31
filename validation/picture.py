@@ -49,8 +49,12 @@ MISQUOTED = HALF["groups"]["misquotes the file"]
 READ = RESULTS["held-out patches read by hand"]["misquotes the file"]
 
 
+EXACT, OTHER = (QUOTED["brillQ Patch"][key] for key in ("right", "right, other white space"))
+
+
 def _right(tool: str) -> tuple[float, float, float]:
-    return share(QUOTED[tool]["right"] + QUOTED[tool].get("right, other white space", 0), QUOTED["patches"])
+    """Files that are the ones the patch asks for, to the last space."""
+    return share(QUOTED[tool]["right"], QUOTED["patches"])
 
 
 def _astray(tool: str) -> tuple[float, float, float]:
@@ -59,7 +63,8 @@ def _astray(tool: str) -> tuple[float, float, float]:
 
 GROUPS = [
     Group("Files as the patch asks", f"{QUOTED['patches']} patches that quote the file in one place", [
-        Bar("brillQ Patch", *_right("brillQ Patch")),
+        Bar(f"brillQ Patch, exactly ({EXACT})", *_right("brillQ Patch")),
+        Bar(f"with other indentation ({OTHER})", *share(OTHER, QUOTED["patches"])),
         Bar("GNU patch", *_right("GNU patch"), own=False),
         Bar("git apply", *_right("git apply"), own=False),
     ]),
@@ -68,8 +73,8 @@ GROUPS = [
         Bar(f"GNU patch, {READ['GNU patch']['read']} read", *_astray("GNU patch"), own=False),
     ]),
 ]
-MARKED = f"All {QUOTED['patches']} patches"
-VERDICT = f"{MARKED} that quote the file in one place come out as they ask."
+MARKED = f"{EXACT} of {QUOTED['patches']} patches"
+VERDICT = f"{MARKED} come out exactly as they ask, the other {OTHER} with the indentation of the lines around them."
 WHOSE = "Six language models wrote the patches for real bugs in 12 Python projects. The authors of SWE-bench published them."
 WEAK = "Refused:"
 MISSED = (f"{MISQUOTED['brillQ Patch']['refused']} of {MISQUOTED['patches']} patches that misquote the file. "

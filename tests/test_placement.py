@@ -2,6 +2,11 @@
 
 from __future__ import annotations
 
+import difflib
+import re
+import sysconfig
+from pathlib import Path
+
 import pytest
 
 from brillq_patch import Options, Reason, Status, apply_to_text
@@ -275,6 +280,219 @@ def test_smaller_indentation_unit_is_widened():
     )
 
 
+# ----------------------------------------------------------------- white space alone does not decide
+
+
+def shallower(patch: str) -> str:
+    """The patch as it arrives when one level of indentation gets lost on the way."""
+    return "".join(line[0] + line[1:].removeprefix("    ") for line in patch.splitlines(keepends=True))
+
+
+def around(blocks: dict[int, str], last: int) -> str:
+    """A file with each block at its line number and other lines everywhere else."""
+    lines = [f"value_{number} = {number}\n" for number in range(1, last + 1)]
+    for start, block in blocks.items():
+        rows = block.splitlines(keepends=True)
+        lines[start - 1 : start - 1 + len(rows)] = rows
+    return "".join(lines)
+
+
+ADD_TYPE = (
+    "{0}def add_type(type, ext):\n"
+    '{0}    """Add a mapping between a type and an extension.\n'
+    "\n"
+    "{0}    When the extension is already known, the new\n"
+    "{0}    type replaces the old one. When the type\n"
+    "{0}    is already known, the extension is added\n"
+    "{0}    to the list of known extensions.\n"
+    "\n"
+    "{0}    Strict types go into another list.\n"
+    '{0}    """\n'
+)
+DEBUG_RUN = (
+    "{0}>>> failure.example.want\n"
+    "{0}'42'\n"
+    "\n"
+    "{0}>>> exc_info = failure.exc_info\n"
+    "{0}>>> raise exc_info[1]\n"
+    "{0}Traceback (most recent call last):\n"
+    "{0}...\n"
+    "{0}KeyError\n"
+)
+# Two cases of the benchmark (seed 4242, Python 3.13.5): the lines and the numbers are those of
+# mimetypes.py and doctest.py, where a method and a function describe themselves in the same words.
+LOST_A_LEVEL = {
+    "mimetypes.py, line 91": (
+        around({86: ADD_TYPE.format("    "), 370: ADD_TYPE.format("")}, 420),
+        "@@ -88,6 +88,7 @@\n \n         When the extension is already known, the new\n"
+        "         type replaces the old one. When the type\n+        _tmp_1 = 0\n"
+        "         is already known, the extension is added\n"
+        "         to the list of known extensions.\n \n",
+        91,
+    ),
+    "doctest.py, line 2370": (
+        around({1886: DEBUG_RUN.format(" " * 9), 2367: DEBUG_RUN.format(" " * 13)}, 2400),
+        "@@ -2367,7 +2367,7 @@\n              >>> failure.example.want\n              '42'\n \n"
+        "-             >>> exc_info = failure.exc_info\n"
+        "+             >>> exc_info = failure.exc_info  # edited 7\n"
+        "              >>> raise exc_info[1]\n              Traceback (most recent call last):\n              ...\n",
+        2370,
+    ),
+}
+
+
+@pytest.mark.parametrize("case", LOST_A_LEVEL)
+def test_patch_that_lost_a_level_goes_where_its_line_number_says(case):
+    text, patch, line = LOST_A_LEVEL[case]
+    intended = apply_to_text(text, patch)
+    assert intended.hunks[0].strategy == "exact"
+    result = apply_to_text(text, shallower(patch))
+    assert result.text == intended.text
+    assert result.hunks[0].strategy == "indentation+line_hint"
+    changed = [number for number, (old, new) in enumerate(zip(text.splitlines(), result.text.splitlines()), 1)
+               if old != new]
+    assert changed[0] == line
+
+
+@pytest.mark.parametrize("case", LOST_A_LEVEL)
+def test_patch_that_lost_a_level_is_refused_when_nothing_else_shows_the_place(case):
+    text, patch, _ = LOST_A_LEVEL[case]
+    header, body = shallower(patch).split("\n", 1)
+    start = int(header.split()[1].split(",")[0][1:])
+    for number in ("@@", f"@@ -{start + 3},7 +{start + 3},7 @@", f"@@ -{start - 20},7 +{start - 20},7 @@"):
+        message = refused(text, f"{number}\n{body}", Reason.AMBIGUOUS)
+        assert message == "the lines to replace occur 2 times, once with other white space"
+
+
+@pytest.mark.parametrize("name", ["doctest.py", "mimetypes.py", "enum.py", "typing.py", "argparse.py"])
+def test_no_place_of_a_real_file_is_mistaken_for_a_less_deep_one(name):
+    """Every place of the file that reads like another one, once a level of indentation is lost."""
+    text = Path(sysconfig.get_paths()["stdlib"], name).read_text(encoding="utf-8")
+    lines = text.splitlines(keepends=True)
+    seen: dict[tuple[str, ...], list[int]] = {}
+    for start in range(len(lines) - 6):
+        seen.setdefault(tuple(lines[start : start + 7]), []).append(start)
+    tried = 0
+    for block, starts in seen.items():
+        bare = tuple(line.removeprefix("    ") for line in block)
+        if bare == block or bare not in seen or not block[3].strip():
+            continue
+        for start in starts:
+            changed = [*lines[: start + 3], lines[start + 3].rstrip("\n") + "  # edited\n", *lines[start + 4 :]]
+            patch = shallower("".join(list(difflib.unified_diff(lines, changed))[2:]))
+            result = apply_to_text(text, patch)
+            assert result.text in ("".join(changed), text), f"{name}, line {start + 4}"
+            # Without a line number nothing shows which of the two places is meant.
+            refused(text, re.sub("@@.*@@", "@@", patch), Reason.AMBIGUOUS)
+            tried += 1
+    assert tried or name not in ("doctest.py", "mimetypes.py")
+
+
+TWO_DEPTHS = around({10: "    total = add(a, b)\n    show(total)\n",
+                     200: "        total = add(a, b)\n        show(total)\n"}, 300)
+AS_SHOWN = "     total = add(a, b)\n-    show(total)\n+    show(total, 2)\n"
+
+
+def test_line_number_and_depth_that_agree_decide_together():
+    for start in (8, 10, 12, 70):
+        result = apply_to_text(TWO_DEPTHS, f"@@ -{start},2 +{start},2 @@\n{AS_SHOWN}")
+        assert (result.hunks[0].line, result.hunks[0].strategy) == (10, "exact")
+    result = apply_to_text(TWO_DEPTHS, f"@@ -200,2 +200,2 @@\n{AS_SHOWN}")
+    assert (result.hunks[0].line, result.hunks[0].strategy) == (200, "indentation+line_hint")
+    assert "        show(total, 2)\n" in result.text
+
+
+@pytest.mark.parametrize("start", [71, 140, 199, 201, 260])
+def test_rough_line_number_does_not_decide_between_depths(start):
+    refused(TWO_DEPTHS, f"@@ -{start},2 +{start},2 @@\n{AS_SHOWN}", Reason.AMBIGUOUS)
+
+
+def test_line_number_between_two_depths_decides_nothing():
+    """Case of the benchmark: heapq.py, meant for line 491, numbered 505, and line 508 is less deep."""
+    text = around({491: "        order = n\n        for elem in it:\n", 508: "    order = n\n    for elem in it:\n"}, 600)
+    refused(text, "@@ -505,2 +505,2 @@\n     order = n\n-    for elem in it:\n+    for elem in its:\n", Reason.AMBIGUOUS)
+
+
+def test_exact_line_number_does_not_decide_between_depths_side_by_side():
+    text = around({10: "    total = add(a, b)\n    show(total)\n",
+                   40: "        total = add(a, b)\n        show(total)\n"}, 80)
+    refused(text, f"@@ -40,2 +40,2 @@\n{AS_SHOWN}", Reason.AMBIGUOUS)
+    for start in (8, 10, 12):
+        assert apply_to_text(text, f"@@ -{start},2 +{start},2 @@\n{AS_SHOWN}").hunks[0].line == 10
+
+
+def test_exact_line_number_and_depth_beat_a_neighbour():
+    text = "void f() {\n    if (a) {\n        b();\n    }\n}\n"
+    result = apply_to_text(text, "@@ -5 +5,2 @@\n }\n+// end of f\n")
+    assert result.text == text + "// end of f\n"
+    refused(text, "@@ -4 +4,2 @@\n }\n+// end of if\n", Reason.AMBIGUOUS)
+
+
+def test_blocks_without_line_numbers_need_more_than_the_depth():
+    search = "m.py\n<<<<<<< SEARCH\n{0}    show(total)\n=======\n{0}    show(total, 2)\n>>>>>>> REPLACE\n"
+    refused(TWO_DEPTHS, search.format(""), Reason.AMBIGUOUS)
+    refused(TWO_DEPTHS, "@@\n" + AS_SHOWN, Reason.AMBIGUOUS)
+    before = "value_9 = 9\n    total = add(a, b)\n"
+    assert apply_to_text(TWO_DEPTHS, search.format(before)).hunks[0].line == 9
+    trusted = apply_to_text(TWO_DEPTHS, search.format(""), options=Options(trust_indentation=True))
+    assert (trusted.hunks[0].line, trusted.hunks[0].strategy) == (11, "exact")
+
+
+def test_anchor_decides_between_depths():
+    text = (
+        "def one():\n    show(total)\n\n\nclass Two:\n    def two(self):\n        show(total)\n\n"
+        "    def three(self):\n        hide(total)\n"
+    )
+    body = "-    show(total)\n+    show(total, 2)\n"
+    first = apply_to_text(text, begin_patch("@@ def one():\n" + body))
+    assert (first.hunks[0].line, first.hunks[0].strategy) == (2, "exact+anchor")
+    second = apply_to_text(text, begin_patch("@@ class Two:\n" + body))
+    assert (second.hunks[0].line, second.hunks[0].strategy) == (7, "indentation+anchor")
+    assert second.text == text.replace("        show(total)", "        show(total, 2)")
+    neither = begin_patch("@@ class Two:\n@@ def three(self):\n" + body)
+    assert "only outside 'def three(self):'" in refused(text, neither, Reason.NOT_FOUND)
+
+
+def test_section_heading_weighs_with_the_depth_but_not_against_it():
+    text = TWO_DEPTHS.replace("value_9 = 9\n", "def nine():\n").replace("value_199 = 199\n", "    def far():\n")
+    # the number is wrong, the heading and the depth agree
+    assert apply_to_text(text, f"@@ -180,2 +180,2 @@ def nine():\n{AS_SHOWN}").hunks[0].line == 10
+    # the heading alone does not outweigh the depth, and the number does not outweigh both
+    refused(text, f"@@ -180,2 +180,2 @@ def far():\n{AS_SHOWN}", Reason.AMBIGUOUS)
+    refused(text, f"@@ -200,2 +200,2 @@ def nine():\n{AS_SHOWN}", Reason.AMBIGUOUS)
+    assert apply_to_text(text, f"@@ -200,2 +200,2 @@ def far():\n{AS_SHOWN}").hunks[0].line == 200
+
+
+@pytest.mark.parametrize("other", ["\tshow(total)", "    show(total)  ", "    show(total)\u00a0", "    show( total)"])
+def test_other_white_space_counts_as_a_second_place_only_when_the_words_are_the_same(other):
+    text = around({10: "    show(total)\n", 200: other + "\n"}, 300)
+    change = "-    show(total)\n+    show(2)\n"
+    if "( total" in other:  # other code for a program that reads it word by word
+        assert apply_to_text(text, "@@\n" + change).hunks[0].line == 10
+        return
+    refused(text, "@@\n" + change, Reason.AMBIGUOUS)
+    assert apply_to_text(text, "@@ -10 +10 @@\n" + change).hunks[0].line == 10
+    assert apply_to_text(text, "@@ -200 +200 @@\n" + change).hunks[0].line == 200
+
+
+def test_retry_of_a_patch_that_lost_a_level_changes_nothing_more():
+    text = TWO_DEPTHS + "    total = add(a, b)\n    show(total, 2)\n"
+    patch = f"@@ -200,2 +200,2 @@\n{AS_SHOWN}"
+    once = apply_to_text(text, patch)
+    assert once.hunks[0].line == 200
+    twice = apply_to_text(once.text, patch)
+    assert (twice.status, twice.text, twice.hunks[0].line) == (Status.ALREADY_APPLIED, once.text, 200)
+
+
+def test_similar_lines_at_the_depth_shown_are_not_passed_over_for_a_rough_number():
+    text = around({10: "    alpha_value = first(items)\n    show(total)\n",
+                   200: "        alpha_value = first(items)\n        show(total)\n"}, 300)
+    change = "     alpha_value = frst(items)\n-    show(total)\n+    show(2)\n"
+    refused(text, f"@@ -205,2 +205,2 @@\n{change}", Reason.AMBIGUOUS)
+    assert apply_to_text(text, f"@@ -200,2 +200,2 @@\n{change}").hunks[0].line == 200
+    assert apply_to_text(text, f"@@ -12,2 +12,2 @@\n{change}").hunks[0].line == 10
+
+
 # ----------------------------------------------------------------- speed
 
 
@@ -288,6 +506,7 @@ def test_large_rejections_are_quick():
     refused(text, f"@@\n{removed}+x\n", Reason.NOT_FOUND)
     refused(f"a\n{long_line}\nb\n", f"@@\n a\n-{long_line[:-2]}x;\n+x\n b\n", Reason.NOT_FOUND)
     refused("a\nb\n", "@@" + " " * 3000 + "x" + " " * 3000 + "y\n-zzz\n+c\n", Reason.NOT_FOUND)
+    refused("}\n    }\n" * 10000, "@@\n-}\n+x\n", Reason.AMBIGUOUS)
     assert time.perf_counter() - begun < 15  # minutes, when every line is compared in full
 
 

@@ -7,6 +7,9 @@ than one place does not guess: it narrows the candidates with anchors, an end
 of file marker or the line number from the hunk header (an exact one, or one
 that is close to a single place while all others are far away) and rejects the
 hunk as ambiguous when one place cannot be proven.
+White space alone does not decide between two places: a patch that lost a level of
+indentation reads exactly like a place that is less deep. So the same words with other
+white space count as a second place, and a line number or an anchor has to agree.
 The order of the hunks proves nothing, because models do not keep to it.
 """
 
@@ -322,6 +325,45 @@ def choose(
     return Miss("ambiguous", places, f"the lines to replace occur {len(found)} times")
 
 
+def _choose_between_depths(
+    shown: list[int], others: list[int], hunk: Hunk, index: FileIndex, size: int, options: Options
+) -> tuple[int, str] | Miss:
+    """Like ``choose`` when the lines stand in ``shown`` as the patch has them and in ``others``
+    with other white space.
+
+    The white space speaks for ``shown``, but not alone: the line number has to be near that
+    place and not near another one, or the section heading has to name it. Another place is
+    meant only when the number is exactly its own and every place in ``shown`` is far away.
+    Without a line number an anchor or the end of the file decides.
+    """
+    places = sorted([*shown, *others])
+    if hunk.old_start is None:
+        choice = choose(places, hunk, index, size, options)
+        if not isinstance(choice, Miss) or choice.reason != "ambiguous":
+            return choice
+    else:
+        expected = hunk.old_start - 1
+        away = min(abs(pos - expected) for pos in others)
+        blocks = anchor_blocks(index, hunk.anchors)
+        named = [pos for pos in places if _under_anchor(pos, size, blocks)]
+        heading_agrees = len(named) == 1 and named[0] in shown
+        here = choose(shown, hunk, index, size, options)
+        nearness = (0, options.hint_tolerance, options.hint_radius)
+        if not isinstance(here, Miss) and (
+            (away and heading_agrees) or any(abs(here[0] - expected) <= near < away for near in nearness)
+        ):
+            return here
+        if away == 0 and not heading_agrees and _far(shown, expected, options):
+            return expected, "line_hint"
+    times = "once" if len(others) == 1 else f"{len(others)} times"
+    return Miss("ambiguous", tuple(pos + 1 for pos in places),
+                f"the lines to replace occur {len(places)} times, {times} with other white space")
+
+
+def _far(places: list[int], expected: int, options: Options) -> bool:
+    return all(abs(pos - expected) > options.hint_radius for pos in places)
+
+
 def _choose_blank(
     found: list[int], inside: list[int], hunk: Hunk, index: FileIndex, size: int, options: Options
 ) -> tuple[int, str] | Miss:
@@ -349,10 +391,15 @@ def locate(index: FileIndex, hunk: Hunk, options: Options) -> Match | Miss:
     for name, key in TIERS:
         found = find_all(index, before, name, key)
         if found:
-            choice = choose(found, hunk, index, size, options)
+            others: list[int] = []
+            if not options.trust_indentation and any(line.strip() for line in before):
+                others = sorted({*find_all(index, before, "indentation", indent)} - {*found})
+            choice = (_choose_between_depths(found, others, hunk, index, size, options) if others
+                      else choose(found, hunk, index, size, options))
             if isinstance(choice, Miss):
                 return choice
-            return Match(choice[0], size, _named(name, choice[1]), reindent=name == "indentation")
+            tier = name if choice[0] in found else "indentation"
+            return Match(choice[0], size, _named(tier, choice[1]), reindent=tier == "indentation")
     if options.fuzzy and sum(1 for line in before if line.strip()) >= 2:
         return _fuzzy(index, hunk, before, options)
     return Miss("not_found", (), "the lines to replace were not found")
@@ -398,9 +445,20 @@ def _fuzzy(index: FileIndex, hunk: Hunk, before: list[str], options: Options) ->
     best_score = picked[0][0]
     close = sorted(pos for score, pos in picked if best_score - score < options.fuzzy_margin)
     choice = choose(close, hunk, index, size, options, similar=True)
+    if not isinstance(choice, Miss) and hunk.old_start is not None:
+        shown = [pos for pos in close if _as_deep_as_shown(index, pos, before)]
+        exactly = choice[0] == hunk.old_start - 1 and _far(shown, choice[0], options)
+        if shown and choice[0] not in shown and not exactly:
+            choice = Miss("ambiguous", tuple(pos + 1 for pos in close),
+                          "the lines to replace are similar to more than one place")
     if isinstance(choice, Miss):
         return choice
     return Match(choice[0], size, _named(f"fuzzy({best_score:.2f})", choice[1]), reindent=True)
+
+
+def _as_deep_as_shown(index: FileIndex, start: int, before: list[str]) -> bool:
+    return all(leading_ws(index.lines[start + offset]) == leading_ws(line)
+               for offset, line in enumerate(before) if line.strip())
 
 
 def _likely_starts(keyed: list[str], wanted: list[str], keep: int = 25) -> list[int]:

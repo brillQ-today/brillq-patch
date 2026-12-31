@@ -78,16 +78,17 @@ brillq-patch demo --report demo.html
 
 | | git apply | GNU patch | brillQ Patch |
 |---|:---:|:---:|:---:|
-| 439 patches of real models come out right | 75.9% | 82.9% | **100.0%** |
-| 2,700 patches damaged on purpose come out right | 53.4% | 59.6% | **99.2%** |
-| Of these 2,700, files changed in the wrong way | 95 | 7 | **1** |
+| 439 patches of real models: the file is exactly the one the patch asks for | 333 (75.9%) | 364 (82.9%) | **430 (97.9%)** |
+| the change is right, with other indentation than the patch shows | 0 | 0 | 9 (2.1%) |
+| 15,750 patches damaged on purpose come out right | 49.3% | 50.7% | **98.6%** |
+| Of these 15,750, files changed in the wrong way | 1,542 | 787 | **1** |
 | Reads SEARCH/REPLACE and `*** Begin Patch` | — | — | ✅ |
 | Restores curled quotes in added lines | — | — | ✅ |
 | Refuses when two places fit | — | — | ✅ |
 | Says what to send instead | — | — | ✅ |
 | All files or none | ✅ | — | ✅ |
 
-The first line is [measured on data made by others](#-measured-on-data-made-by-others), the next two come from our own benchmark in [Results](#-results).
+The first two lines are [measured on data made by others](#-measured-on-data-made-by-others), the next two come from our own benchmark in [Results](#-results).
 
 ## 📏 Measured on data made by others
 
@@ -96,13 +97,13 @@ The first line is [measured on data made by others](#-measured-on-data-made-by-o
     <source media="(max-width: 700px) and (prefers-color-scheme: dark)" srcset="docs/measured-phone-dark.svg">
     <source media="(max-width: 700px)" srcset="docs/measured-phone-light.svg">
     <source media="(prefers-color-scheme: dark)" srcset="docs/measured-dark.svg">
-    <img src="docs/measured-light.svg" alt="All 439 patches that quote the file in one place come out as they ask. Files as the patch asks (439 patches that quote the file in one place): brillQ Patch 100.0%, GNU patch 82.9%, git apply 75.9%. Applied, but not as asked (patches that misquote the file, read by hand): brillQ Patch, 15 read 0.0%, GNU patch, 40 read 72.5%. Refused: 377 of 392 patches that misquote the file. Nothing is changed, and the model learns which lines to send again." width="100%">
+    <img src="docs/measured-light.svg" alt="430 of 439 patches come out exactly as they ask, the other 9 with the indentation of the lines around them. Files as the patch asks (439 patches that quote the file in one place): brillQ Patch, exactly (430) 97.9%, with other indentation (9) 2.1%, GNU patch 82.9%, git apply 75.9%. Applied, but not as asked (patches that misquote the file, read by hand): brillQ Patch, 15 read 0.0%, GNU patch, 40 read 72.5%. Refused: 377 of 392 patches that misquote the file. Nothing is changed, and the model learns which lines to send again." width="100%">
   </picture>
 </p>
 
 The authors of [SWE-bench](https://github.com/SWE-bench/SWE-bench) published the patches that six language models wrote for real bugs. The models wrote each diff as text, and only 384 of the 1,778 have nothing wrong with them. The rest misquote the file, miscount the lines or name the wrong ones. One half of the tasks served to find mistakes in the library; the figures are from the other half, 885 patches.
 
-- **A patch that quotes the file comes out right.** 439 patches quote the lines to change in exactly one place. brillQ Patch gets all of them right, 9 with the depth of the lines around them instead of the depth shown. GNU patch, as the benchmark runs it, writes wrong files for 11 without an error and refuses 64. `git apply` refuses 106.
+- **A patch that quotes the file comes out right.** 439 patches quote the lines to change in exactly one place. brillQ Patch leaves exactly the file that 430 of them ask for. In the other 9 the added lines get the depth of the lines around them, where the patch shows another depth. GNU patch, as the benchmark runs it, writes wrong files for 11 without an error and refuses 64. `git apply` refuses 106.
 - **A patch that misquotes the file is sent back.** GNU patch applies 153 of 392 such patches. We read 40 of these, and 29 did not come out as the patch asks. brillQ Patch applies 15, all of them as asked, and tells the model which lines to send again for the others.
 - **What it misses:** a person could place some of the patches that it refuses. A line that the model altered but shows as unchanged stays as it is in the file, and the result says so. More in [validation/README.md](validation/README.md).
 
@@ -119,39 +120,54 @@ Use it in any agent that edits files from model output.
 ## ✨ What it does
 
 - 🧾 **Three formats, as models write them.** Unified diffs, SEARCH/REPLACE blocks and `*** Begin Patch` blocks, with or without file headers, line counts, Markdown fences or prose around them.
-- 🎯 **One place or nothing.** Each change is located by its content, from exact comparison down to careful similarity, and applied only when exactly one place in the file fits.
+- 🎯 **One place or nothing.** Each change is located by its content, from exact comparison down to careful similarity, and applied only when exactly one place in the file fits. The same lines at another depth count as a second place: then the line number or an anchor decides, never the indentation alone.
 - 🩹 **Damage repaired, meaning kept.** Wrong line numbers and counts, missing leading spaces, trailing whitespace, curly quotes, shifted indentation, typos in context lines and changes written several times are tolerated, and curly quotes that a chat window put into new code are turned back into the plain ones the file uses.
 - 💬 **Feedback the model can act on.** A rejected change comes back with the reason and what to resend, for example the lines where the text to replace occurs twice.
 - 🛡️ **Safe writes.** All or nothing for each patch, atomic writes, paths kept inside the project, and line endings, byte order mark and file permissions preserved.
-- 📊 **Measured.** 1,778 patches that six models wrote and a benchmark of 2,700 damaged ones compare it with `git apply` and GNU patch. The scripts are in the repository.
+- 📊 **Measured.** 1,778 patches that six models wrote and a benchmark of 15,750 damaged ones compare it with `git apply` and GNU patch. The scripts are in the repository.
 
 ## 📊 Results
 
-2,700 damaged patches made from the standard library files of Python 3.13.18 (18 kinds of damage, 150 cases each, random seed 4242). Each cell: correct / rejected / **wrong** (file changed, but not as intended).
+15,750 damaged patches made from the standard library files of Python 3.13.18: 21 kinds of damage, 150 cases each, with five independent random seeds. Each cell: correct / rejected / **wrong** (file changed, but not as intended).
 
 | Damage | brillQ Patch | git apply | GNU patch |
 |---|---|---|---|
-| none | 150 / 0 / 0 | 150 / 0 / 0 | 150 / 0 / 0 |
-| wrong line numbers | 150 / 0 / 0 | 148 / 2 / 0 | 150 / 0 / 0 |
-| no counts in @@ lines | 148 / 2 / 0 | 0 / 150 / 0 | 0 / 150 / 0 |
-| wrong counts | 150 / 0 / 0 | 150 / 0 / 0 | 76 / 74 / 0 |
-| Markdown fence and prose | 150 / 0 / 0 | 150 / 0 / 0 | 150 / 0 / 0 |
-| missing file headers | 150 / 0 / 0 | 0 / 150 / 0 | 150 / 0 / 0 |
-| context lines without leading space | 150 / 0 / 0 | 119 / 31 / 0 | 0 / 150 / 0 |
-| trailing whitespace | 150 / 0 / 0 | 3 / 147 / 0 | 45 / 105 / 0 |
-| typographic quotes in context lines | 150 / 0 / 0 | 22 / 128 / 0 | 84 / 66 / 0 |
-| indentation shifted | 150 / 0 / 0 | 58 / 0 / **92** | 0 / 146 / **4** |
-| typo in a context line | 150 / 0 / 0 | 25 / 125 / 0 | 100 / 50 / 0 |
-| file changed since the diff | 149 / 1 / 0 | 150 / 0 / 0 | 150 / 0 / 0 |
-| duplicated block | 150 / 0 / 0 | 150 / 0 / 0 | 150 / 0 / 0 |
-| duplicated block and wrong line numbers | 131 / 18 / **1** | 144 / 3 / **3** | 147 / 0 / **3** |
-| similar block and a typo | 150 / 0 / 0 | 23 / 127 / 0 | 108 / 42 / 0 |
-| CRLF patch for an LF file | 150 / 0 / 0 | 150 / 0 / 0 | 150 / 0 / 0 |
-| no trailing context and counts one line short | 150 / 0 / 0 | 0 / 150 / 0 | 0 / 150 / 0 |
-| typographic quotes in every line, added lines too | 150 / 0 / 0 | 0 / 150 / 0 | 0 / 150 / 0 |
-| **all** | **2,678 / 21 / 1** | **1,442 / 1,163 / 95** | **1,610 / 1,083 / 7** |
+| none | 750 / 0 / 0 | 750 / 0 / 0 | 750 / 0 / 0 |
+| wrong line numbers | 745 / 5 / 0 | 743 / 7 / 0 | 750 / 0 / 0 |
+| no numbers in @@ lines | 745 / 5 / 0 | 0 / 750 / 0 | 0 / 750 / 0 |
+| wrong counts | 750 / 0 / 0 | 750 / 0 / 0 | 382 / 368 / 0 |
+| Markdown fence and prose | 750 / 0 / 0 | 750 / 0 / 0 | 750 / 0 / 0 |
+| missing file headers | 750 / 0 / 0 | 0 / 750 / 0 | 750 / 0 / 0 |
+| context lines without leading space | 749 / 1 / 0 | 614 / 136 / 0 | 12 / 738 / 0 |
+| trailing whitespace | 750 / 0 / 0 | 28 / 722 / 0 | 228 / 522 / 0 |
+| typographic quotes in context lines | 750 / 0 / 0 | 131 / 619 / 0 | 426 / 324 / 0 |
+| typographic quotes in every line, added lines too | 750 / 0 / 0 | 0 / 750 / 0 | 0 / 750 / 0 |
+| indentation shifted | 750 / 0 / 0 | 241 / 0 / **509** | 0 / 741 / **9** |
+| indentation shifted and wrong line numbers | 744 / 6 / 0 | 240 / 2 / **508** | 0 / 741 / **9** |
+| indentation shifted, no numbers in @@ lines | 741 / 9 / 0 | 0 / 750 / 0 | 0 / 750 / 0 |
+| indentation shifted, and the shifted lines stand elsewhere | 713 / 37 / 0 | 245 / 0 / **505** | 0 / 0 / **750** |
+| typo in a context line | 750 / 0 / 0 | 154 / 596 / 0 | 492 / 258 / 0 |
+| file changed since the diff | 745 / 5 / 0 | 750 / 0 / 0 | 750 / 0 / 0 |
+| duplicated block | 750 / 0 / 0 | 750 / 0 / 0 | 750 / 0 / 0 |
+| duplicated block and wrong line numbers | 602 / 147 / **1** | 718 / 12 / **20** | 731 / 0 / **19** |
+| similar block and a typo | 750 / 0 / 0 | 147 / 603 / 0 | 461 / 289 / 0 |
+| CRLF patch for an LF file | 750 / 0 / 0 | 750 / 0 / 0 | 750 / 0 / 0 |
+| no trailing context and counts one line short | 750 / 0 / 0 | 0 / 750 / 0 | 0 / 750 / 0 |
+| **all** | **15,534 / 215 / 1** | **7,761 / 6,447 / 1,542** | **7,982 / 6,981 / 787** |
 
-brillQ Patch applied 99.2% of the patches correctly and changed one file in a way other than intended: there the wrong line number was, by coincidence, the exact line of an identical copy of the block, which nothing in the patch gives away. `git apply` (run with `--recount --ignore-whitespace`) applied 53.4% and silently damaged 95 files; GNU `patch` (default fuzz) applied 59.6% and damaged 7. All 21 patches brillQ Patch refused fit more than one place in the file while their line numbers were wrong or missing, so the patch alone does not prove which place was meant; the other tools guess there and are sometimes wrong. Reproduce with `python bench/run_bench.py --seed 4242`; the sample is drawn from the files of the installed Python, so another build gives slightly different counts.
+| Random seed | brillQ Patch | git apply | GNU patch |
+|---|---|---|---|
+| 4242 | 3,095 / 55 / 0 | 1,533 / 1,300 / **317** | 1,617 / 1,376 / **157** |
+| 1 | 3,114 / 35 / **1** | 1,543 / 1,296 / **311** | 1,594 / 1,398 / **158** |
+| 2 | 3,105 / 45 / 0 | 1,568 / 1,281 / **301** | 1,594 / 1,399 / **157** |
+| 3 | 3,114 / 36 / 0 | 1,566 / 1,282 / **302** | 1,605 / 1,389 / **156** |
+| 4 | 3,106 / 44 / 0 | 1,551 / 1,288 / **311** | 1,572 / 1,419 / **159** |
+
+brillQ Patch applied 98.6% of the patches correctly, between 98.3% and 98.9% with every seed, and changed one file in a way other than intended: there the wrong line number was, by coincidence, the exact line of an identical copy of the block, which nothing in the patch gives away. `git apply` (run with `--recount --ignore-whitespace`) applied 49.3% and silently damaged 1,542 files; GNU `patch` (default fuzz) applied 50.7% and damaged 787.
+
+Of the 215 patches that brillQ Patch refused, 214 fit more than one place in the file, and the line number was wrong, missing or close to two of these places. The patch alone does not prove which one was meant; the other tools guess there and are often wrong. In the last one, items of a list had lost the space in front of their dash and read like lines to remove.
+
+Repeat it with `python bench/run_bench.py`, or a single row with `python bench/run_bench.py --kinds indent_shift_twin --seeds 1 --out /tmp`. The sample is drawn from the files of the installed Python, so another build gives slightly different counts.
 
 ## 📦 Install
 
@@ -231,7 +247,11 @@ Each change is located by its content. The search goes through five tiers and st
 4. indentation ignored, then the file's indentation is applied to the new lines;
 5. similarity of at least 0.9 on average, with stricter rules for lines being removed.
 
-If a tier finds the change in several places, an anchor line, the end of file marker or the line number from the `@@` header may decide, the number only when it is exact or one place is by far the closest. Otherwise the change is rejected as ambiguous. Changes in one file may share unchanged lines, but not contradict each other, and are applied together or not at all. An unchanged line that the patch shows with another indentation stays as it is in the file, and the result names it.
+If a tier finds the change in several places, an anchor line, the end of file marker or the line number from the `@@` header may decide, the number only when it is exact or one place is by far the closest. Otherwise the change is rejected as ambiguous.
+
+A patch that lost a level of indentation can read exactly like a place that is less deep. So white space alone never decides between two places. When the lines stand somewhere as shown and somewhere else with other white space, the line number has to point to one of them: near the place as shown and near no other, or exactly at the other place with the place as shown more than 60 lines away. Blocks without line numbers need an anchor or more unchanged lines. `--trust-indentation` switches this off, for models that copy the indentation faithfully.
+
+Changes in one file may share unchanged lines, but not contradict each other, and are applied together or not at all. An unchanged line that the patch shows with another indentation stays as it is in the file, and the result names it.
 
 Patches that passed through a chat window often arrive with curled quotes, long dashes and non-breaking spaces in every line, the new lines included. When the patch shows such a character where the file has the plain one, the same kind of character is restored in the lines being added, so `print(“hello”)` does not end up in your code. Curled quotes and non-breaking spaces that the file uses nowhere are restored as well, unless the change is exactly about them (the plain line is replaced by its typographic version) or the patch's own plain quotes show that it arrived intact. Every restoration is reported with the change.
 

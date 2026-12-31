@@ -1,313 +1,460 @@
 {
-  "cases_per_kind": 150,
-  "seed": 4242,
+  "cases_per_kind_and_seed": 150,
+  "seeds": [
+    4242,
+    1,
+    2,
+    3,
+    4
+  ],
   "python": "3.13.18",
   "results": {
     "none": {
       "brillq-patch": {
-        "correct": 150,
+        "correct": 750,
         "rejected": 0,
         "wrong": 0
       },
       "git apply": {
-        "correct": 150,
+        "correct": 750,
         "rejected": 0,
         "wrong": 0
       },
       "GNU patch": {
-        "correct": 150,
+        "correct": 750,
         "rejected": 0,
         "wrong": 0
       }
     },
     "wrong_line_numbers": {
       "brillq-patch": {
-        "correct": 150,
-        "rejected": 0,
+        "correct": 745,
+        "rejected": 5,
         "wrong": 0
       },
       "git apply": {
-        "correct": 148,
-        "rejected": 2,
+        "correct": 743,
+        "rejected": 7,
         "wrong": 0
       },
       "GNU patch": {
-        "correct": 150,
+        "correct": 750,
         "rejected": 0,
         "wrong": 0
       }
     },
     "no_counts": {
       "brillq-patch": {
-        "correct": 148,
-        "rejected": 2,
+        "correct": 745,
+        "rejected": 5,
         "wrong": 0
       },
       "git apply": {
         "correct": 0,
-        "rejected": 150,
+        "rejected": 750,
         "wrong": 0
       },
       "GNU patch": {
         "correct": 0,
-        "rejected": 150,
+        "rejected": 750,
         "wrong": 0
       }
     },
     "wrong_counts": {
       "brillq-patch": {
-        "correct": 150,
+        "correct": 750,
         "rejected": 0,
         "wrong": 0
       },
       "git apply": {
-        "correct": 150,
+        "correct": 750,
         "rejected": 0,
         "wrong": 0
       },
       "GNU patch": {
-        "correct": 76,
-        "rejected": 74,
+        "correct": 382,
+        "rejected": 368,
         "wrong": 0
       }
     },
     "fenced_prose": {
       "brillq-patch": {
-        "correct": 150,
+        "correct": 750,
         "rejected": 0,
         "wrong": 0
       },
       "git apply": {
-        "correct": 150,
+        "correct": 750,
         "rejected": 0,
         "wrong": 0
       },
       "GNU patch": {
-        "correct": 150,
+        "correct": 750,
         "rejected": 0,
         "wrong": 0
       }
     },
     "missing_headers": {
       "brillq-patch": {
-        "correct": 150,
+        "correct": 750,
         "rejected": 0,
         "wrong": 0
       },
       "git apply": {
         "correct": 0,
-        "rejected": 150,
+        "rejected": 750,
         "wrong": 0
       },
       "GNU patch": {
-        "correct": 150,
+        "correct": 750,
         "rejected": 0,
         "wrong": 0
       }
     },
     "missing_context_space": {
       "brillq-patch": {
-        "correct": 150,
-        "rejected": 0,
+        "correct": 749,
+        "rejected": 1,
         "wrong": 0
       },
       "git apply": {
-        "correct": 119,
-        "rejected": 31,
+        "correct": 614,
+        "rejected": 136,
         "wrong": 0
       },
       "GNU patch": {
-        "correct": 0,
-        "rejected": 150,
+        "correct": 12,
+        "rejected": 738,
         "wrong": 0
       }
     },
     "trailing_whitespace": {
       "brillq-patch": {
-        "correct": 150,
+        "correct": 750,
         "rejected": 0,
         "wrong": 0
       },
       "git apply": {
-        "correct": 3,
-        "rejected": 147,
+        "correct": 28,
+        "rejected": 722,
         "wrong": 0
       },
       "GNU patch": {
-        "correct": 45,
-        "rejected": 105,
+        "correct": 228,
+        "rejected": 522,
         "wrong": 0
       }
     },
     "smart_quotes": {
       "brillq-patch": {
-        "correct": 150,
+        "correct": 750,
         "rejected": 0,
         "wrong": 0
       },
       "git apply": {
-        "correct": 22,
-        "rejected": 128,
+        "correct": 131,
+        "rejected": 619,
         "wrong": 0
       },
       "GNU patch": {
-        "correct": 84,
-        "rejected": 66,
+        "correct": 426,
+        "rejected": 324,
         "wrong": 0
       }
     },
     "indent_shift": {
       "brillq-patch": {
-        "correct": 150,
+        "correct": 750,
         "rejected": 0,
         "wrong": 0
       },
       "git apply": {
-        "correct": 58,
+        "correct": 241,
         "rejected": 0,
-        "wrong": 92
+        "wrong": 509
       },
       "GNU patch": {
         "correct": 0,
-        "rejected": 146,
-        "wrong": 4
+        "rejected": 741,
+        "wrong": 9
       }
     },
     "context_typo": {
       "brillq-patch": {
-        "correct": 150,
+        "correct": 750,
         "rejected": 0,
         "wrong": 0
       },
       "git apply": {
-        "correct": 25,
-        "rejected": 125,
+        "correct": 154,
+        "rejected": 596,
         "wrong": 0
       },
       "GNU patch": {
-        "correct": 100,
-        "rejected": 50,
+        "correct": 492,
+        "rejected": 258,
         "wrong": 0
       }
     },
     "stale_file": {
       "brillq-patch": {
-        "correct": 149,
-        "rejected": 1,
+        "correct": 745,
+        "rejected": 5,
         "wrong": 0
       },
       "git apply": {
-        "correct": 150,
+        "correct": 750,
         "rejected": 0,
         "wrong": 0
       },
       "GNU patch": {
-        "correct": 150,
+        "correct": 750,
         "rejected": 0,
         "wrong": 0
       }
     },
     "duplicate_block": {
       "brillq-patch": {
-        "correct": 150,
+        "correct": 750,
         "rejected": 0,
         "wrong": 0
       },
       "git apply": {
-        "correct": 150,
+        "correct": 750,
         "rejected": 0,
         "wrong": 0
       },
       "GNU patch": {
-        "correct": 150,
+        "correct": 750,
         "rejected": 0,
         "wrong": 0
       }
     },
     "duplicate_wrong_lines": {
       "brillq-patch": {
-        "correct": 131,
-        "rejected": 18,
+        "correct": 602,
+        "rejected": 147,
         "wrong": 1
       },
       "git apply": {
-        "correct": 144,
-        "rejected": 3,
-        "wrong": 3
+        "correct": 718,
+        "rejected": 12,
+        "wrong": 20
       },
       "GNU patch": {
-        "correct": 147,
+        "correct": 731,
         "rejected": 0,
-        "wrong": 3
+        "wrong": 19
       }
     },
     "similar_block_typo": {
       "brillq-patch": {
-        "correct": 150,
+        "correct": 750,
         "rejected": 0,
         "wrong": 0
       },
       "git apply": {
-        "correct": 23,
-        "rejected": 127,
+        "correct": 147,
+        "rejected": 603,
         "wrong": 0
       },
       "GNU patch": {
-        "correct": 108,
-        "rejected": 42,
+        "correct": 461,
+        "rejected": 289,
         "wrong": 0
       }
     },
     "crlf_patch": {
       "brillq-patch": {
-        "correct": 150,
+        "correct": 750,
         "rejected": 0,
         "wrong": 0
       },
       "git apply": {
-        "correct": 150,
+        "correct": 750,
         "rejected": 0,
         "wrong": 0
       },
       "GNU patch": {
-        "correct": 150,
+        "correct": 750,
         "rejected": 0,
         "wrong": 0
       }
     },
     "short_counts": {
       "brillq-patch": {
-        "correct": 150,
+        "correct": 750,
         "rejected": 0,
         "wrong": 0
       },
       "git apply": {
         "correct": 0,
-        "rejected": 150,
+        "rejected": 750,
         "wrong": 0
       },
       "GNU patch": {
         "correct": 0,
-        "rejected": 150,
+        "rejected": 750,
         "wrong": 0
       }
     },
     "smart_quotes_all": {
       "brillq-patch": {
-        "correct": 150,
+        "correct": 750,
         "rejected": 0,
         "wrong": 0
       },
       "git apply": {
         "correct": 0,
-        "rejected": 150,
+        "rejected": 750,
         "wrong": 0
       },
       "GNU patch": {
         "correct": 0,
-        "rejected": 150,
+        "rejected": 750,
         "wrong": 0
       }
+    },
+    "indent_shift_wrong_lines": {
+      "brillq-patch": {
+        "correct": 744,
+        "rejected": 6,
+        "wrong": 0
+      },
+      "git apply": {
+        "correct": 240,
+        "rejected": 2,
+        "wrong": 508
+      },
+      "GNU patch": {
+        "correct": 0,
+        "rejected": 741,
+        "wrong": 9
+      }
+    },
+    "indent_shift_no_counts": {
+      "brillq-patch": {
+        "correct": 741,
+        "rejected": 9,
+        "wrong": 0
+      },
+      "git apply": {
+        "correct": 0,
+        "rejected": 750,
+        "wrong": 0
+      },
+      "GNU patch": {
+        "correct": 0,
+        "rejected": 750,
+        "wrong": 0
+      }
+    },
+    "indent_shift_twin": {
+      "brillq-patch": {
+        "correct": 713,
+        "rejected": 37,
+        "wrong": 0
+      },
+      "git apply": {
+        "correct": 245,
+        "rejected": 0,
+        "wrong": 505
+      },
+      "GNU patch": {
+        "correct": 0,
+        "rejected": 0,
+        "wrong": 750
+      }
     }
-  }
+  },
+  "by_seed": {
+    "4242": {
+      "brillq-patch": {
+        "correct": 3095,
+        "rejected": 55,
+        "wrong": 0
+      },
+      "git apply": {
+        "correct": 1533,
+        "rejected": 1300,
+        "wrong": 317
+      },
+      "GNU patch": {
+        "correct": 1617,
+        "rejected": 1376,
+        "wrong": 157
+      }
+    },
+    "1": {
+      "brillq-patch": {
+        "correct": 3114,
+        "rejected": 35,
+        "wrong": 1
+      },
+      "git apply": {
+        "correct": 1543,
+        "rejected": 1296,
+        "wrong": 311
+      },
+      "GNU patch": {
+        "correct": 1594,
+        "rejected": 1398,
+        "wrong": 158
+      }
+    },
+    "2": {
+      "brillq-patch": {
+        "correct": 3105,
+        "rejected": 45,
+        "wrong": 0
+      },
+      "git apply": {
+        "correct": 1568,
+        "rejected": 1281,
+        "wrong": 301
+      },
+      "GNU patch": {
+        "correct": 1594,
+        "rejected": 1399,
+        "wrong": 157
+      }
+    },
+    "3": {
+      "brillq-patch": {
+        "correct": 3114,
+        "rejected": 36,
+        "wrong": 0
+      },
+      "git apply": {
+        "correct": 1566,
+        "rejected": 1282,
+        "wrong": 302
+      },
+      "GNU patch": {
+        "correct": 1605,
+        "rejected": 1389,
+        "wrong": 156
+      }
+    },
+    "4": {
+      "brillq-patch": {
+        "correct": 3106,
+        "rejected": 44,
+        "wrong": 0
+      },
+      "git apply": {
+        "correct": 1551,
+        "rejected": 1288,
+        "wrong": 311
+      },
+      "GNU patch": {
+        "correct": 1572,
+        "rejected": 1419,
+        "wrong": 159
+      }
+    }
+  },
+  "wrong_with_brillq_patch": [
+    "seed 1, duplicate_wrong_lines, case 78: line 1052 of random.py"
+  ]
 }

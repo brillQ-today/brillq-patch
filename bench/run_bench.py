@@ -8,7 +8,14 @@ Every tool applies the damaged patch to a fresh copy of the file. Outcomes:
 * rejected: the file is unchanged (the tool refused);
 * wrong: the file changed but differs from the expected result (silent damage).
 
-Usage: python bench/run_bench.py [--cases 150] [--seed 7] [--out bench]
+Every seed draws its own files, places, edits and damage, and every kind of damage starts anew from the
+seed, so one row of the table can be repeated by itself:
+
+    python bench/run_bench.py                                                all kinds of damage, five seeds
+    python bench/run_bench.py --kinds indent_shift --seeds 7 --out /tmp      one kind and one seed, results elsewhere
+
+The files are those of the installed Python, so another build gives slightly different counts. At the end the
+script names every case in which brillQ Patch changed a file in a wrong way.
 """
 
 from __future__ import annotations
@@ -16,6 +23,8 @@ from __future__ import annotations
 import argparse
 import difflib
 import json
+import multiprocessing
+import os
 import random
 import re
 import shutil
@@ -30,6 +39,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 from brillq_patch import apply_to_dir
 
 QUOTES = str.maketrans({"'": "\u2019", '"': "\u201d"})
+SEEDS = [4242, 1, 2, 3, 4]
+OURS = "brillq-patch"
+TOOLS = [OURS, "git apply", "GNU patch"]
+OUTCOMES = ("correct", "rejected", "wrong")
 
 
 def source_files() -> list[str]:
@@ -80,7 +93,10 @@ def region_ok(lines: list[str], at: int, need: str) -> bool:
     return True
 
 
-NEEDS = {"smart_quotes": "quotes", "smart_quotes_all": "quotes", "indent_shift": "indent"}
+NEEDS = {
+    "smart_quotes": "quotes", "smart_quotes_all": "quotes", "indent_shift": "indent",
+    "indent_shift_wrong_lines": "indent", "indent_shift_no_counts": "indent", "indent_shift_twin": "indent",
+}
 
 
 def corrupt(rng: random.Random, kind: str, diff: str, old: list[str], new: list[str], at: int):
@@ -164,6 +180,15 @@ def corrupt(rng: random.Random, kind: str, diff: str, old: list[str], new: list[
                 line = line[0] + line[5:]
             out.append(line)
         return "".join(out), old, new
+    if kind in ("indent_shift_wrong_lines", "indent_shift_no_counts"):
+        text, _, _ = corrupt(rng, "indent_shift", diff, old, new, at)
+        return corrupt(rng, kind.removeprefix("indent_shift_").replace("wrong_lines", "wrong_line_numbers"),
+                       text, old, new, at)
+    if kind == "indent_shift_twin":
+        # The shifted lines read exactly like a place of the file that is one level less deep.
+        twin = [line.removeprefix("    ") for line in old[max(0, at - 3) : at + 6]]
+        text, _, _ = corrupt(rng, "indent_shift", diff, old, new, at)
+        return text, [*old, "\n", *twin], [*new, "\n", *twin]
     if kind == "context_typo":
         out = list(lines)
         context = [i for i, line in enumerate(out) if line.startswith(" ") and len(line.strip()) > 12]
@@ -203,6 +228,7 @@ KINDS = [
     "missing_headers", "missing_context_space", "trailing_whitespace", "smart_quotes",
     "indent_shift", "context_typo", "stale_file", "duplicate_block",
     "duplicate_wrong_lines", "similar_block_typo", "crlf_patch", "short_counts", "smart_quotes_all",
+    "indent_shift_wrong_lines", "indent_shift_no_counts", "indent_shift_twin",
 ]
 
 
@@ -230,67 +256,94 @@ def run_tool(tool: str, workdir: Path, patch: str, start: str) -> str:
     return target.read_text(encoding="utf-8") if target.exists() else ""
 
 
-def main() -> int:
-    parser = argparse.ArgumentParser()
-    parser.add_argument("--cases", type=int, default=150)
-    parser.add_argument("--seed", type=int, default=7)
-    parser.add_argument("--out", default=str(Path(__file__).resolve().parent))
-    args = parser.parse_args()
-    rng = random.Random(args.seed)
+def measure(job: tuple[int, str, int]) -> tuple[dict[str, dict[str, int]], list[str]]:
+    """One kind of damage with one seed: the outcomes of every tool, and where brillQ Patch did damage."""
+    seed, kind, cases = job
+    rng = random.Random(f"{seed} {kind}")
     sources = source_files()
-    tools = ["brillq-patch", "git apply", "GNU patch"]
-    tally = {kind: {tool: {"correct": 0, "rejected": 0, "wrong": 0} for tool in tools} for kind in KINDS}
+    tally = {tool: dict.fromkeys(OUTCOMES, 0) for tool in TOOLS}
+    damaged = []
     with tempfile.TemporaryDirectory() as tmp:
-        dirs = {tool: Path(tmp) / f"w{i}" for i, tool in enumerate(tools)}
+        dirs = {tool: Path(tmp) / f"w{i}" for i, tool in enumerate(TOOLS)}
         for path in dirs.values():
             path.mkdir()
-        for kind in KINDS:
-            made = 0
-            while made < args.cases:
-                text = rng.choice(sources)
-                old = text.splitlines(keepends=True)
-                at = rng.randint(10, len(old) - 20)
-                if not region_ok(old, at, NEEDS.get(kind, "")):
-                    continue
-                new = make_edit(rng, old, at)
-                if new == old:
-                    continue
-                diff = unified(old, new)
-                if kind == "smart_quotes_all" and not any(
-                        line.startswith("+") and not line.startswith("+++") and ("'" in line or '"' in line)
-                        for line in diff.splitlines()):
-                    continue
-                patch, start, expected = corrupt(rng, kind, diff, old, new, at)
-                start_text, expected_text = "".join(start), "".join(expected)
-                for tool in tools:
-                    result = run_tool(tool, dirs[tool], patch, start_text)
-                    if result == expected_text:
-                        outcome = "correct"
-                    elif result == start_text:
-                        outcome = "rejected"
-                    else:
-                        outcome = "wrong"
-                    tally[kind][tool][outcome] += 1
-                made += 1
+        made = 0
+        while made < cases:
+            text = rng.choice(sources)
+            old = text.splitlines(keepends=True)
+            at = rng.randint(10, len(old) - 20)
+            if not region_ok(old, at, NEEDS.get(kind, "")):
+                continue
+            new = make_edit(rng, old, at)
+            if new == old:
+                continue
+            diff = unified(old, new)
+            if kind == "smart_quotes_all" and not any(
+                    line.startswith("+") and not line.startswith("+++") and ("'" in line or '"' in line)
+                    for line in diff.splitlines()):
+                continue
+            patch, start, expected = corrupt(rng, kind, diff, old, new, at)
+            start_text, expected_text = "".join(start), "".join(expected)
+            made += 1
+            for tool in TOOLS:
+                result = run_tool(tool, dirs[tool], patch, start_text)
+                outcome = ("correct" if result == expected_text else
+                           "rejected" if result == start_text else "wrong")
+                tally[tool][outcome] += 1
+                if tool == OURS and outcome == "wrong":
+                    damaged.append(f"seed {seed}, {kind}, case {made}: line {at + 1} of {file_name(text)}")
+    return tally, damaged
+
+
+def file_name(text: str) -> str:
+    stdlib = Path(sysconfig.get_paths()["stdlib"])
+    return next(path.name for path in sorted(stdlib.glob("*.py")) if path.read_bytes() == text.encode("utf-8"))
+
+
+def add_up(tallies: list[dict[str, int]]) -> dict[str, int]:
+    return {outcome: sum(tally[outcome] for tally in tallies) for outcome in OUTCOMES}
+
+
+def table(first: str, rows: dict[str, dict[str, dict[str, int]]]) -> str:
+    def cells(row: dict[str, dict[str, int]], mark: str = "") -> str:
+        return " | ".join(mark + " / ".join(f"{row[tool][outcome]:,}" for outcome in OUTCOMES) + mark
+                          for tool in TOOLS)
+
+    total = {tool: add_up([row[tool] for row in rows.values()]) for tool in TOOLS}
+    return "\n".join([
+        f"| {first} | " + " | ".join(TOOLS) + " |", "|---|" + "---|" * len(TOOLS),
+        *(f"| {name.replace('_', ' ')} | {cells(row)} |" for name, row in rows.items()),
+        f"| **all** | {cells(total, '**')} |",
+    ])
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--cases", type=int, default=150, help="cases for every kind of damage and seed")
+    parser.add_argument("--seeds", type=int, nargs="+", default=SEEDS)
+    parser.add_argument("--kinds", nargs="+", choices=KINDS, default=KINDS, metavar="KIND",
+                        help=f"any of: {', '.join(KINDS)}")
+    parser.add_argument("--jobs", type=int, default=os.cpu_count() or 1, help="processes to use")
+    parser.add_argument("--out", default=str(Path(__file__).resolve().parent), help="folder for the results")
+    args = parser.parse_args()
+    jobs = [(seed, kind, args.cases) for seed in args.seeds for kind in args.kinds]
+    with multiprocessing.Pool(args.jobs) as pool:
+        done = dict(zip(jobs, pool.map(measure, jobs, chunksize=1)))
+    by_kind = {kind: {tool: add_up([done[seed, kind, args.cases][0][tool] for seed in args.seeds])
+                      for tool in TOOLS} for kind in args.kinds}
+    by_seed = {str(seed): {tool: add_up([done[seed, kind, args.cases][0][tool] for kind in args.kinds])
+                           for tool in TOOLS} for seed in args.seeds}
+    damaged = [case for _, cases in done.values() for case in cases]
     out = Path(args.out)
     (out / "results.json").write_text(json.dumps(
-        {"cases_per_kind": args.cases, "seed": args.seed, "python": sys.version.split()[0],
-         "results": tally}, indent=2), encoding="utf-8")
-    rows = ["| Damage | " + " | ".join(tools) + " |", "|---|" + "---|" * len(tools)]
-    totals = {tool: {"correct": 0, "rejected": 0, "wrong": 0} for tool in tools}
-    for kind in KINDS:
-        cells = []
-        for tool in tools:
-            data = tally[kind][tool]
-            for key in data:
-                totals[tool][key] += data[key]
-            cells.append(f"{data['correct']} / {data['rejected']} / {data['wrong']}")
-        rows.append(f"| {kind.replace('_', ' ')} | " + " | ".join(cells) + " |")
-    cells = [f"**{totals[t]['correct']} / {totals[t]['rejected']} / {totals[t]['wrong']}**" for t in tools]
-    rows.append("| **all** | " + " | ".join(cells) + " |")
-    table = "\n".join(rows)
-    (out / "results.md").write_text(table + "\n", encoding="utf-8")
-    print(table)
+        {"cases_per_kind_and_seed": args.cases, "seeds": args.seeds, "python": sys.version.split()[0],
+         "results": by_kind, "by_seed": by_seed, "wrong_with_brillq_patch": damaged}, indent=2) + "\n",
+        encoding="utf-8")
+    text = f"{table('Damage', by_kind)}\n\n{table('Seed', by_seed)}\n"
+    (out / "results.md").write_text(text, encoding="utf-8")
+    print(text)
+    print("\n".join(["Changed in a wrong way by brillQ Patch:", *damaged] if damaged else
+                    ["brillQ Patch changed no file in a wrong way."]))
     return 0
 
 
