@@ -4,11 +4,14 @@ type: software
 title: "brillQ Patch: applies the patches that language models actually write, and refuses the ones it cannot place"
 abstract: "Apply code edits written by language models safely: tolerant unified diff, SEARCH/REPLACE and apply_patch parsing, unique matching, clear feedback."
 authors:
+  - family-names: Brill
+    given-names: Ava Bernadeta
+    orcid: https://orcid.org/0009-0006-8869-0967
   - name: brillQ sp. z o.o.
     website: https://brillq.today
 version: 0.1.0
 license: Apache-2.0
-url: https://brillq.today
+url: https://github.com/brillQ-today/brillq-patch
 repository-code: https://github.com/brillQ-today/brillq-patch
 keywords:
   - patch
