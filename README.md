@@ -122,6 +122,7 @@ Use it in any agent that edits files from model output.
 - 🧾 **Three formats, as models write them.** Unified diffs, SEARCH/REPLACE blocks and `*** Begin Patch` blocks, with or without file headers, line counts, Markdown fences or prose around them.
 - 🎯 **One place or nothing.** Each change is located by its content, from exact comparison down to careful similarity, and applied only when exactly one place in the file fits. The same lines at another depth count as a second place: then the line number or an anchor decides, never the indentation alone.
 - 🩹 **Damage repaired, meaning kept.** Wrong line numbers and counts, missing leading spaces, trailing whitespace, curly quotes, shifted indentation, typos in context lines and changes written several times are tolerated, and curly quotes that a chat window put into new code are turned back into the plain ones the file uses.
+- 📛 **The file that was named, and no other.** `_config.yml` is never taken for `config.yml`. A name that can mean two files of the project is refused, with both names.
 - 💬 **Feedback the model can act on.** A rejected change comes back with the reason and what to resend, for example the lines where the text to replace occurs twice.
 - 🛡️ **Safe writes.** All or nothing for each patch, atomic writes, paths kept inside the project, and line endings, byte order mark and file permissions preserved.
 - 📊 **Measured.** 1,778 patches that six models wrote and a benchmark of 15,750 damaged ones compare it with `git apply` and GNU patch. The scripts are in the repository.
@@ -257,6 +258,12 @@ A patch that lost a level of indentation can read exactly like a place that is l
 Changes in one file may share unchanged lines, but not contradict each other, and are applied together or not at all. An unchanged line that the patch shows with another indentation stays as it is in the file, and the result names it.
 
 Patches that passed through a chat window often arrive with curled quotes, long dashes and non-breaking spaces in every line, the new lines included. When the patch shows such a character where the file has the plain one, the same kind of character is restored in the lines being added, so `print(“hello”)` does not end up in your code. Curled quotes and non-breaking spaces that the file uses nowhere are restored as well, unless the change is exactly about them (the plain line is replaced by its typographic version) or the patch's own plain quotes show that it arrived intact. Every restoration is reported with the change.
+
+## 📛 Which file is meant
+
+A file name is taken as it stands, leading underscores included. What is around it is read as Markdown: backticks, bold type, a heading, a list, a link, a label such as `File:`, a note such as `(new)` or `:10-20`.
+
+Some names can be read in more than one way. `_config.yml_` is `config.yml` in italics or `_config.yml` with a stray mark, and `**init**.py` is what a chat window leaves of `__init__.py`. Then the project decides: exactly one of the possible files has to exist. When several exist, or the file is to be created, nothing is written, and the result has the reason `ambiguous_path` and the possible names in `candidates`. The same happens when the two header lines of a diff name two different files that both exist, and when a block without a name follows a text about another file of the project.
 
 File safety: paths are resolved inside the project root (no `..`, no absolute paths outside it, no escape through symbolic links, nothing inside `.git` unless allowed). Writes go through a temporary file and an atomic rename. Line endings, a UTF-8 byte order mark, the final newline and file permissions are kept. Binary and non UTF-8 files are refused.
 

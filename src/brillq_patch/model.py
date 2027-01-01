@@ -26,6 +26,7 @@ class Reason(str, enum.Enum):
     CONTENT_MISMATCH = "content_mismatch"
     UNSAFE_PATH = "unsafe_path"
     NO_PATH = "no_path"
+    AMBIGUOUS_PATH = "ambiguous_path"
     DECODE_ERROR = "decode_error"
     HUNK_REJECTED = "hunk_rejected"
     NO_CHANGES = "no_changes"
@@ -92,6 +93,12 @@ class FileEdit:
     when an update also renames the file. ``problem`` is set when the patch asks
     for something that cannot be carried out, so that the edit is rejected
     instead of being left out silently.
+
+    ``path_candidates`` are the names in the two header lines of a diff when they
+    differ. ``readings`` is every name that the text can mean when it allows more
+    than one, the most likely first. In both cases exactly one of the files has to
+    exist. ``mentioned`` are names in the text above a block that has no name of
+    its own: when such a file exists, it may be the one that is meant.
     """
 
     kind: str
@@ -102,6 +109,8 @@ class FileEdit:
     old_no_newline: bool = False
     new_no_newline: bool = False
     path_candidates: tuple[str, ...] = ()
+    readings: tuple[str, ...] = ()
+    mentioned: tuple[str, ...] = ()
     problem: tuple[Reason, str] | None = None
 
 
@@ -198,6 +207,7 @@ class FileResult:
     text: str | None = None
     reason: Reason | None = None
     message: str = ""
+    candidates: tuple[str, ...] = ()  # the files that an ambiguous name can mean
 
     @property
     def ok(self) -> bool:
@@ -226,6 +236,8 @@ class FileResult:
             data["reason"] = self.reason.value
         if self.message:
             data["message"] = self.message
+        if self.candidates:
+            data["candidates"] = list(self.candidates)
         return data
 
 

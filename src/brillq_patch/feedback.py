@@ -21,6 +21,10 @@ FIX = {
     Reason.FILE_EXISTS: "The file already exists. Send an update to it instead.",
     Reason.UNSAFE_PATH: "Use a path relative to the project root.",
     Reason.NO_PATH: "Name the file, for example with --- a/path and +++ b/path lines.",
+    Reason.AMBIGUOUS_PATH: (
+        "Send this change again with the exact name of the file, in backticks on the line above it "
+        "or in --- a/path and +++ b/path lines."
+    ),
     Reason.DECODE_ERROR: "Only UTF-8 text files can be patched.",
     Reason.CONTENT_MISMATCH: "Read the file again before deleting it.",
     Reason.NO_CHANGES: "Send the change again; it may have been cut off.",

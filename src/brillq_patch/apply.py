@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
+import contextlib
 import errno
 import itertools
 import re
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
 
@@ -582,7 +583,11 @@ def _pick_edits(patch: Patch, path: str | None) -> list[FileEdit]:
     if len({edit.path for edit in patch.files}) == 1 and (path is None or patch.files[0].path is None):
         return list(patch.files)
     if path is not None:
-        edits = [e for e in patch.files if path in (e.path, e.new_path, *e.path_candidates)]
+        edits = [e for e in patch.files if path in (e.path, e.new_path, *e.path_candidates, *e.readings)]
+        others = {e.path for e in patch.files if e not in edits}
+        unclear = next((e for e in edits if others.intersection(e.readings)), None)
+        if unclear:
+            raise ValueError(f"a name in the patch can mean several of its files: {' or '.join(unclear.readings)}")
         if edits:
             return edits
     names = ", ".join(str(edit.path) for edit in patch.files)
@@ -656,6 +661,13 @@ class _Workspace:
     def _key(self, entry: Path) -> Path:
         return entry if entry in self.files else entry.resolve()
 
+    def same(self, places: Iterable[Path]) -> bool:
+        """Whether all of these places are one file."""
+        return len({self._key(place) for place in places}) < 2
+
+    def has_folder(self, folder: Path) -> bool:
+        return folder.is_dir() or any(folder in path.parents for path, content in self.files.items() if content is not None)
+
     def touch(self, entry: Path) -> None:
         self.touched.update((entry, self._key(entry)))
 
@@ -716,13 +728,19 @@ def _apply_file(ws: _Workspace, edit: FileEdit, default_path: str | None) -> Fil
         return _refused(edit, rel)
     if rel is None:
         return _reject(None, edit, Reason.NO_PATH, "the patch does not say which file to change")
-    candidates = [c for c in (edit.path_candidates or (rel,)) if c]
     try:
-        paths = [(c, ws.resolve(c)) for c in candidates]
+        places = {name: ws.resolve(name) for name in edit.readings or edit.path_candidates or (rel,)}
         target = ws.resolve(edit.new_path) if edit.new_path else None
     except UnsafePathError as error:
         return _reject(rel, edit, Reason.UNSAFE_PATH, str(error))
-    rel, full = next(((c, p) for c, p in paths if ws.exists(p)), paths[0])
+    names, problem = _meant(ws, edit, places)
+    if problem:
+        for name in names:
+            ws.touch(places.get(name) or ws.resolve(name))
+        result = _reject(rel, edit, Reason.AMBIGUOUS_PATH, problem)
+        result.candidates = tuple(names)
+        return result
+    rel, full = names[0], places[names[0]]
     ws.touch(full)
     if target is not None:
         ws.touch(target)
@@ -756,6 +774,29 @@ def _delete_file(ws: _Workspace, rel: str, full: Path, edit: FileEdit) -> FileRe
     return FileResult(rel, "delete", Status.APPLIED)
 
 
+def _meant(ws: _Workspace, edit: FileEdit, places: dict[str, Path]) -> tuple[Sequence[str], str]:
+    """The name that the edit means, or all that it can mean and why that is not clear.
+
+    The project decides between several readings of a name: exactly one of the files has to exist.
+    """
+    there = [name for name, place in places.items() if ws.exists(place)]
+    if not ws.same(places[name] for name in there):
+        return there, f"the name can mean {' or '.join(there)}, and {'both' if len(there) == 2 else 'all of them'} exist"
+    if not there and edit.readings and (edit.kind == "add" or _creates_file(edit)):
+        there = [name for name, place in places.items() if ws.has_folder(place.parent)] or list(places)
+        if len(there) > 1:
+            return there, f"the name of the file to create can mean {' or '.join(there)}"
+    name = (there or list(places))[0]
+    folder = name.replace("\\", "/").rpartition("/")[0]
+    for other in edit.mentioned:
+        for spelled in (other, f"{folder}/{other}"):
+            with contextlib.suppress(UnsafePathError):
+                place = ws.resolve(spelled.lstrip("/"))
+                if ws.exists(place) and not ws.same((place, places[name])):
+                    return (name, spelled.lstrip("/")), f"one of the changes does not say which file it is for, and the text above it names {other}"
+    return [name], ""
+
+
 def _creates_file(edit: FileEdit) -> bool:
     """Whether an update of a missing file is a new file: only added lines and no place given."""
     return bool(edit.hunks) and all(
@@ -773,7 +814,9 @@ def _update_file(
                                   new_path=edit.new_path, message="the file is already moved")
         if target is None and _creates_file(edit):
             return _create(ws, rel, full, edit, "created the file because every hunk only adds lines")
-        return _reject(rel, edit, Reason.FILE_MISSING, "the file does not exist")
+        others = [name for name in edit.readings if name != rel]
+        return _reject(rel, edit, Reason.FILE_MISSING,
+                       "the file does not exist" + (f", and neither does {' or '.join(others)}" if others else ""))
     current = ws.load(full)
     result = update_text(current.text, edit, ws.options)
     result.path = rel

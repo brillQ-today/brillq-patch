@@ -25,6 +25,7 @@ brillq-patch applies an edit only when every change fits exactly one place in th
    - "occur N times" or "similar to more than one place": add two or three unchanged lines before or after the change so it fits one place. "With other white space" means that the same lines also stand at another depth.
    - "only adds lines": include the unchanged lines just above the insertion point.
    - "already present": nothing to do, the file already contains the change.
+   - "the name can mean": write the exact name of the file in backticks on the line above the block, or in `--- a/path` and `+++ b/path` lines.
 5. Use `--json` when a program reads the result. Exit code 0: applied or already present. 1: rejected, nothing written. 2: no patch found.
 
 ## Writing edits that apply on the first try
