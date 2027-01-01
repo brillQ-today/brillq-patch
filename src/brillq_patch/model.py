@@ -207,6 +207,12 @@ class FileResult:
     def changed(self) -> bool:
         return self.status is Status.APPLIED
 
+    def feedback(self) -> str:
+        """Plain-text explanation of this file alone, meant to be sent back to the model."""
+        from .feedback import render_file
+
+        return render_file(self)
+
     def to_dict(self) -> dict[str, Any]:
         data: dict[str, Any] = {
             "path": self.path,

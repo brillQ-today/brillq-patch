@@ -48,8 +48,8 @@ def _hunk_lines(item: HunkResult, total: int) -> list[str]:
     return lines
 
 
-def _file_lines(item: FileResult, written: bool = True) -> list[str]:
-    name = item.path or "(no file name)"
+def _file_lines(item: FileResult, written: bool = True, nameless: str = "(no file name)") -> list[str]:
+    name = item.path or nameless
     if item.new_path:
         name += f" -> {item.new_path}"
     if item.status is Status.APPLIED:
@@ -71,6 +71,10 @@ def _file_lines(item: FileResult, written: bool = True) -> list[str]:
         if item.reason in FIX:
             lines.append(f"  {FIX[item.reason]}")
     return lines
+
+
+def render_file(item: FileResult) -> str:
+    return "\n".join(_file_lines(item, nameless="The text"))
 
 
 def render_feedback(result: PatchResult) -> str:

@@ -164,6 +164,14 @@ def test_apply_patch_envelopes_with_loose_ends():
         parse_patch("*** Begin Patch\nnothing\n*** End Patch\n")
 
 
+def test_what_the_model_is_told_about_one_text():
+    wrong = "<<<<<<< SEARCH\n    result = null\n=======\n    result = 0.0\n>>>>>>> REPLACE\n"
+    first, *rest = apply_to_text(CODE, wrong).feedback().splitlines()
+    assert first == "The text: rejected." and any("line 2 " in line for line in rest) and "    in file:  result = 0" in rest
+    assert apply_to_text(CODE, wrong.replace("null", "0")).feedback() == "The text: applied (update, 1 change(s))."
+    assert apply_to_text(CODE, f"total.py\n{wrong}").feedback().startswith("total.py: rejected.\n  change 1 of 1 was not applied")
+
+
 def test_what_the_model_is_told(tmp_path):
     (tmp_path / "a.txt").write_text("x\n", encoding="utf-8")
     result = apply_to_dir(tmp_path, "*** Update File: a.txt\n@@\n-x\n+y\n")
