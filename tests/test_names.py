@@ -39,7 +39,7 @@ def twins(tmp_path):
         for name in names:
             path = tmp_path / name
             path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(BEFORE, encoding="utf-8")
+            path.write_bytes(BEFORE.encode())
         return tmp_path
 
     return write
@@ -285,7 +285,7 @@ def test_choosing_a_file_in_memory():
 
 def test_command_line_reports_the_names(twins, monkeypatch, capsys):
     root = twins("config.yml", "_config.yml")
-    (root / "change.txt").write_text(f"_config.yml_\n{BLOCK}", encoding="utf-8")
+    (root / "change.txt").write_bytes(f"_config.yml_\n{BLOCK}".encode())
     assert main(["apply", str(root / "change.txt"), "--root", str(root), "--json"]) == 1
     file = json.loads(capsys.readouterr().out)["files"][0]
     assert (file["reason"], file["candidates"]) == ("ambiguous_path", ["config.yml", "_config.yml"])
