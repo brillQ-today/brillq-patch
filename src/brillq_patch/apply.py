@@ -4,514 +4,30 @@ from __future__ import annotations
 
 import contextlib
 import errno
+import hashlib
 import itertools
-import re
 from collections.abc import Iterable, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import replace
 from pathlib import Path
 
-from .fsutil import NotTextError, TextFile, UnsafePathError, read_text, resolve_inside, write_all
-from .match import FileIndex, Match, Miss, choose, closest, find_all, locate, reindent_ops
-from .model import (
-    FileEdit,
-    FileResult,
-    Hunk,
-    HunkResult,
-    Op,
-    Options,
-    Patch,
-    PatchResult,
-    Reason,
-    Status,
+from .characters import Evidence, reads, settle_new
+from .fsutil import (
+    NotTextError,
+    TextFile,
+    UnsafePathError,
+    read_text,
+    resolve_inside,
+    stored,
+    with_execution,
+    write_all,
 )
-from .normalize import TIERS, character_class, exact, indent, restore_plain, rstrip
+from .hunks import DEFAULT, REPAIR, Body, Job, place_hunks, same_lines
+from .model import FileEdit, FileResult, HunkResult, Options, Patch, PatchResult, Reason, Status
+from .normalize import rstrip
 from .parse import parse_patch
+from .undo import Backup
 
-DEFAULT = Options()
-# Lines that stand in so many places that finding one proves nothing.
-COMMONPLACE = re.compile(
-    r"^\W*(?:(?:return|break|continue|pass|else|end|try|finally|do|then|fi|done|begin)\b)?"
-    r"\W*(?:None|True|False|null|true|false|self|this|\d)?\W*$"
-)
-
-
-@dataclass
-class Body:
-    """The lines of a text and what is needed to write them back with the same line endings.
-
-    In a text with mixed line endings the lines that end with CRLF keep their CR,
-    so that lines the patch does not touch come out byte for byte.
-    """
-
-    lines: list[str]
-    final: bool
-    newline: str = "\n"
-    open_end: bool = False
-
-    @classmethod
-    def of(cls, text: str) -> Body:
-        breaks, crlf = text.count("\n"), text.count("\r\n")
-        mixed = 0 < crlf < breaks
-        lines = (text if mixed else text.replace("\r\n", "\n")).split("\n")
-        final = lines[-1] == ""
-        if final:
-            lines.pop()
-        # The last line has no ending; it gets the common one in case lines follow it.
-        open_end = mixed and not final and crlf * 2 >= breaks
-        if open_end:
-            lines[-1] += "\r"
-        return cls(lines, final and bool(lines), "\r\n" if crlf and not mixed else "\n", open_end)
-
-    def render(self, lines: list[str], final: bool) -> str:
-        if not lines:
-            return ""
-        text = self.newline.join(lines)
-        if final:
-            return text + self.newline
-        return text.removesuffix("\r") if self.open_end or self.final else text
-
-
-def _same_lines(one: list[str], other: list[str]) -> bool:
-    return list(map(exact, one)) == list(map(exact, other))
-
-
-def _restore_characters(hunk: Hunk, window: list[str], added: list[str | None],
-                        file_lines: list[str]) -> tuple[list[str | None], int]:
-    """Undo, in added lines, a change of characters that the patch suffered on its way.
-
-    Chat windows and editors curl quotes, lengthen dashes and insert non-breaking or
-    invisible spaces in everything pasted through them, added lines included. A
-    typographic character in an added line is restored to the plain one when
-
-    - the patch shows the same kind of character where the file has the plain one, or
-    - the file does not use the character anywhere and it is a non-breaking or invisible
-      space, or a quote while the lines the patch repeats from the file say nothing either
-      way (plain quotes that arrived intact there mean the curled ones are wanted).
-
-    A restoration that would turn an added line back into the line it replaces is not
-    made: there the typographic character is the change.
-    """
-    damaged: set[str] = set()
-    plain_quotes_arrived = False
-    replaced: set[str] = set()
-    pos = 0
-    for op in hunk.ops:
-        if op.kind == "+":
-            continue
-        line = window[pos] if pos < len(window) else ""
-        if op.kind == "-":
-            replaced.update((op.text, line))
-        for char in set(op.text):
-            plain = restore_plain(char)
-            if plain is not None and char not in line and (plain == "" or plain in line):
-                damaged.add(character_class(char))
-        plain_quotes_arrived = plain_quotes_arrived or "'" in op.text or '"' in op.text
-        pos += 1
-    found = {char for text in added if text for char in set(text) if restore_plain(char) is not None}
-    if not found:
-        return added, 0
-    file_text = "\n".join(file_lines)
-    mapping: dict[str, str] = {}
-    for char in found:
-        kind, plain = character_class(char), restore_plain(char) or ""
-        by_convention = char not in file_text and (kind in ("space", "invisible") or (
-            kind == "quote" and not plain_quotes_arrived and plain in file_text))
-        if kind in damaged or by_convention:
-            mapping[char] = plain
-    if not mapping:
-        return added, 0
-    table = str.maketrans(mapping)
-    changed = 0
-    restored: list[str | None] = []
-    for text in added:
-        if text is not None:
-            plain_text = text.translate(table)
-            if plain_text != text and plain_text not in replaced:
-                text = plain_text
-                changed += 1
-        restored.append(text)
-    return restored, changed
-
-
-@dataclass
-class _Piece:
-    """Lines that go out of the file at one place, and the lines that take their place."""
-
-    start: int
-    removed: int
-    added: list[str]
-
-
-@dataclass
-class _Change:
-    """What a hunk does to the file: the lines it shows, from ``start`` on, and its pieces."""
-
-    start: int
-    length: int
-    pieces: list[_Piece]
-
-    def spots(self, piece: _Piece) -> list[int]:
-        """The spots a piece alters.
-
-        Line n is spot 4n. Lines added between two lines the hunk shows are at the spot
-        before the next line; next to only one shown line they stay on its side, so that
-        hunks that meet there keep their order.
-        """
-        if piece.removed:
-            return [4 * line for line in range(piece.start, piece.start + piece.removed)]
-        after_shown = piece.start > self.start
-        before_shown = piece.start < self.start + self.length
-        return [4 * piece.start - 2 + (before_shown - after_shown)]
-
-    @property
-    def altered(self) -> list[int]:
-        return [spot for piece in self.pieces for spot in self.spots(piece)]
-
-    @property
-    def shown(self) -> range:
-        """Every spot the hunk speaks about."""
-        spots = [*self.altered, *([4 * self.start, 4 * (self.start + self.length - 1)] if self.length else [])]
-        return range(min(spots), max(spots) + 1)
-
-    def put_into(self, lines: list[str], offset: int = 0) -> list[str]:
-        out = list(lines)
-        for piece in reversed(self.pieces):
-            out[piece.start - offset : piece.start - offset + piece.removed] = piece.added
-        return out
-
-
-def _change(hunk: Hunk, window: list[str], match: Match, index: FileIndex) -> tuple[_Change, int]:
-    if match.reindent:
-        added = reindent_ops(hunk, window)
-    else:
-        added = [op.text if op.kind == "+" else None for op in hunk.ops]
-    added, restored = _restore_characters(hunk, window, added, index.lines)
-    change = _Change(match.start, match.length, [])
-    pos = match.start
-    piece: _Piece | None = None
-    for op, text in zip(hunk.ops, added):
-        if op.kind == " ":
-            piece = None
-            pos += 1
-            continue
-        if piece is None:
-            piece = _Piece(pos, 0, [])
-            change.pieces.append(piece)
-        if op.kind == "-":
-            piece.removed += 1
-            pos += 1
-        else:
-            piece.added.append((text if text is not None else op.text) + index.ending)
-    if match.strategy == "empty_file" and piece is not None:
-        piece.removed = match.length  # a file of blank lines counts as empty, so they make room
-    return change, restored
-
-
-def _telling(ops: Iterable[Op]) -> bool:
-    return any(not COMMONPLACE.match(op.text) for op in ops)
-
-
-def _shows_its_result(hunk: Hunk) -> bool:
-    """Whether finding the lines the hunk leaves behind proves that it was applied.
-
-    Every change has to be visible in them: by a line it adds that does not stand
-    everywhere, or by the unchanged lines on both sides, which touch only after it.
-    """
-    runs = [(kind, list(ops)) for kind, ops in itertools.groupby(hunk.ops, key=lambda op: op.kind == " ")]
-    for i, (unchanged, ops) in enumerate(runs):
-        if unchanged or _telling(op for op in ops if op.kind == "+"):
-            continue
-        if not (0 < i < len(runs) - 1 and _telling(runs[i - 1][1]) and _telling(runs[i + 1][1])):
-            return False
-    return True
-
-
-def _already_applied(index: FileIndex, hunk: Hunk, options: Options) -> Match | None:
-    """The one place where the file holds the result of the hunk."""
-    after = list(hunk.after)
-    if not after or not _shows_its_result(hunk):
-        return None
-    for name, key in TIERS:
-        found = find_all(index, after, name, key)
-        if found:
-            choice = choose(found, hunk, index, len(after), options)
-            return None if isinstance(choice, Miss) else Match(choice[0], len(after), name)
-    return None
-
-
-def _already_there(index: FileIndex, hunk: Hunk, match: Match) -> Match | None:
-    """The result of the hunk around the place found for it.
-
-    A hunk that only adds lines at its end or start still finds its place after it
-    has been applied, and would add them again.
-    """
-    after = list(hunk.after)
-    if match.strategy == "line_number":
-        return None  # the caller vouches for the line numbers
-    if len(after) <= match.length or " " == hunk.ops[0].kind == hunk.ops[-1].kind:
-        return None
-    telling = _telling(op for op in hunk.ops if op.kind == "+")
-    end = match.start + match.length
-    for name, key in TIERS:
-        for pos in find_all(index, after, name, key):
-            last = pos + len(after)
-            # A line that stands everywhere counts only where nothing can follow it.
-            if pos <= match.start and last >= end and (
-                    telling or (last == len(index.lines) and _telling(hunk.ops))):
-                return Match(pos, len(after), name)
-    return None
-
-
-_TIER_RANK = {"exact": 0, "trailing_whitespace": 1, "unicode": 2, "indentation": 3}
-
-
-def _rank(result: Match | Miss) -> int:
-    if isinstance(result, Miss):
-        return 9
-    tier = result.strategy.split("+", 1)[0]
-    return _TIER_RANK.get(tier, 4)
-
-
-def _with_prefix_restored(hunk: Hunk) -> Hunk | None:
-    """Read context lines as if the model had dropped the one-space diff prefix.
-
-    A context line written as ``    x`` is parsed as prefix ``" "`` plus
-    ``"   x"``. When the model omitted prefixes, the real line is ``"    x"``.
-    """
-    if not any(op.kind == " " and not op.assumed for op in hunk.ops):
-        return None
-    ops = tuple(
-        Op(" ", " " + op.text) if op.kind == " " and not op.assumed else op for op in hunk.ops
-    )
-    return replace(hunk, ops=ops)
-
-
-def _trimmed(hunk: Hunk) -> Hunk | None:
-    if not hunk.trailing_assumed:
-        return None
-    ops = hunk.ops[: len(hunk.ops) - hunk.trailing_assumed]
-    if not any(op.kind != "+" for op in ops) and not any(op.kind != " " for op in ops):
-        return None
-    return replace(hunk, ops=ops)
-
-
-def _without_blank_edges(hunk: Hunk) -> Iterable[tuple[Hunk, str]]:
-    """The hunk without the blank unchanged lines at its edges, each time with a note that says so.
-
-    Models round a change off with a blank line that the file does not have there. First the
-    end is left out, then the start as well; then the same without trailing text that has no
-    diff prefix.
-    """
-    trimmed = _trimmed(hunk)
-    for whole in (hunk, trimmed) if trimmed else (hunk,):
-        blank = [op.kind == " " and not op.text.strip() for op in whole.ops]
-        if all(blank):
-            continue
-        start, end = blank.index(False), len(blank) - blank[::-1].index(False)
-        for ops in dict.fromkeys((whole.ops[:end], whole.ops[start:end])):
-            if len(ops) < len(whole.ops) and any(op.kind != "+" and op.text.strip() for op in ops):
-                note = (f"ignored {len(whole.ops) - len(ops)} blank unchanged line(s) at the edge of the "
-                        "change, which the file does not have")
-                if whole is trimmed:
-                    note += f", and {hunk.trailing_assumed} trailing line(s) without a diff prefix"
-                yield replace(whole, ops=ops), note
-
-
-def _left_as_is(hunk: Hunk, window: list[str], start: int) -> str:
-    """A note about unchanged lines that read differently in the file, or an empty string.
-
-    A model may change a line and still show it as unchanged. The file keeps its own line,
-    and whoever sent the patch has to know that.
-    """
-    shown = [op for op in hunk.ops if op.kind != "+"]
-    kept = [str(number) for number, (op, line) in enumerate(zip(shown, window), start + 1)
-            if op.kind == " " and indent(op.text) != indent(line)]
-    if not kept:
-        return ""
-    if len(kept) == 1:
-        return f"left line {kept[0]} as it is, although the patch shows it differently"
-    return f"left lines {', '.join(kept)} as they are, although the patch shows them differently"
-
-
-def _applied_nearer(index: FileIndex, hunk: Hunk, match: Match, options: Options) -> Match | None:
-    """The result of the hunk at the place its line number names, when the lines it
-    replaces were found only somewhere else: a twin of the place that was changed before."""
-    if hunk.old_start is None or match.strategy == "line_number" or not _shows_its_result(hunk):
-        return None
-    expected = hunk.old_start - 1
-    # The place may be deeper than the patch shows, so the white space does not count here.
-    found = find_all(index, list(hunk.after), "indentation", indent)
-    pos = min(found, key=lambda p: abs(p - expected), default=None)
-    if pos is None or abs(pos - expected) + options.hint_tolerance >= abs(match.start - expected):
-        return None
-    return Match(pos, len(hunk.after), "indentation")
-
-
-@dataclass
-class _Placed:
-    """Outcome of one hunk, the lines it replaces if any, and whether it reaches the end of the file."""
-
-    outcome: HunkResult
-    change: _Change | None = None
-    at_end: bool = False
-
-
-def _place(index: FileIndex, hunk: Hunk, number: int, options: Options, among: bool = False) -> _Placed:
-    """Find the place of a hunk. ``among`` says that other hunks of the file change something."""
-    header = hunk.header
-    result = locate(index, hunk, options)
-    note = ""
-    if _rank(result) >= 2:
-        alternative = _with_prefix_restored(hunk)
-        if alternative is not None:
-            retry = locate(index, alternative, options)
-            # One more space makes no difference once the indentation is left aside.
-            if _rank(retry) < min(_rank(result), _TIER_RANK["indentation"]):
-                result, hunk = retry, alternative
-                note = "context lines had lost their leading space; restored it"
-    if isinstance(result, Miss):
-        shorter = _trimmed(hunk)
-        if shorter is not None:
-            retry = locate(index, shorter, options)
-            if isinstance(retry, Match):
-                result = retry
-                note = f"ignored {hunk.trailing_assumed} trailing line(s) without a diff prefix"
-                hunk = shorter
-    if isinstance(result, Miss) and result.reason == "not_found":
-        for shorter, left_out in _without_blank_edges(hunk):
-            retry = locate(index, shorter, options)
-            if isinstance(retry, Match):
-                result, hunk, note = retry, shorter, left_out
-                break
-    present: Match | None = None
-    if options.detect_already_applied and hunk.changes:
-        if isinstance(result, Match):
-            present = _already_there(index, hunk, result)
-            nearer = None if present else _applied_nearer(index, hunk, result, options)
-            if nearer and abs(nearer.start - (hunk.old_start or 0) + 1) <= options.hint_tolerance:
-                present = nearer
-            elif nearer:
-                result = Miss("ambiguous", (nearer.start + 1, result.start + 1),
-                              f"the change is already present at line {nearer.start + 1}, but the "
-                              f"lines to replace also occur at line {result.start + 1}")
-        elif result.reason != "ambiguous":
-            readings = [hunk, _trimmed(hunk), *(shorter for shorter, _ in _without_blank_edges(hunk))]
-            applied = (_already_applied(index, reading, options) for reading in readings if reading)
-            present = next(filter(None, applied), None)
-    if present is not None:
-        return _Placed(HunkResult(number, Status.ALREADY_APPLIED, header, line=present.start + 1,
-                                  message="the change is already present in the file"),
-                       at_end=present.start + present.length == len(index.lines))
-    if isinstance(result, Miss) and among and not hunk.changes and hunk.growth == 0:
-        # Nothing is asked for here, neither by the lines nor by the header.
-        return _Placed(HunkResult(number, Status.ALREADY_APPLIED, header,
-                                  message="the hunk contains no changes"))
-    if isinstance(result, Miss):
-        reason = {
-            "ambiguous": Reason.AMBIGUOUS,
-            "no_context": Reason.NO_CONTEXT,
-        }.get(result.reason, Reason.NOT_FOUND)
-        near = closest(index, hunk) if reason is Reason.NOT_FOUND else None
-        return _Placed(HunkResult(number, Status.REJECTED, header, reason=reason,
-                                  message=result.message, candidates=result.candidates,
-                                  closest=near))
-    if not hunk.changes:
-        return _Placed(HunkResult(number, Status.ALREADY_APPLIED, header, strategy=result.strategy,
-                                  line=result.start + 1, message="the hunk contains no changes"))
-    at_end = result.start + result.length == len(index.lines)
-    window = index.lines[result.start : result.start + result.length]
-    change, restored = _change(hunk, window, result, index)
-    notes = [note, _left_as_is(hunk, window, result.start) if result.strategy.startswith("fuzzy") else ""]
-    if restored:
-        notes.append(f"plain characters restored in {restored} added line(s) (the patch arrived with typographic ones)")
-    if _same_lines(change.put_into(window, result.start), window):
-        return _Placed(HunkResult(number, Status.ALREADY_APPLIED, header, strategy=result.strategy,
-                                  line=result.start + 1,
-                                  message="the change is already present in the file"),
-                       at_end=at_end)
-    return _Placed(
-        HunkResult(number, Status.APPLIED, header, strategy=result.strategy,
-                   line=result.start + 1, message="; ".join(filter(None, notes))),
-        change,
-        at_end,
-    )
-
-
-def _overlaps(changes: list[tuple[int, _Change]]) -> dict[int, tuple[int, _Change]]:
-    """The hunks that contradict an earlier one, each with that one.
-
-    Hunks may share unchanged lines. They contradict each other when one changes what the
-    other changes as well or shows as unchanged.
-    """
-    shown: dict[int, tuple[int, _Change]] = {}
-    altered: dict[int, tuple[int, _Change]] = {}
-    found: dict[int, tuple[int, _Change]] = {}
-    for number, change in changes:
-        rivals = [altered[spot] for spot in change.shown if spot in altered]
-        rivals += [shown[spot] for spot in change.altered if spot in shown]
-        if rivals:
-            found[number] = rivals[0]
-            continue
-        shown.update(dict.fromkeys(change.shown, (number, change)))
-        altered.update(dict.fromkeys(change.altered, (number, change)))
-    return found
-
-
-def apply_hunks(lines: list[str], edit: FileEdit, options: Options = DEFAULT) -> tuple[list[str], list[HunkResult]]:
-    """Apply all hunks of ``edit`` to ``lines``; on any rejection return the input unchanged."""
-    new_lines, results, _ = _apply_hunks(lines, edit, options)
-    return new_lines, results
-
-
-def _apply_hunks(
-    lines: list[str], edit: FileEdit, options: Options
-) -> tuple[list[str], list[HunkResult], bool]:
-    """Like ``apply_hunks``, and whether the last hunk reaches the end of the file."""
-    at_end = False
-    results: list[HunkResult] = []
-    among = any(hunk.changes for hunk in edit.hunks)
-    if edit.sequential:
-        current = list(lines)
-        for number, hunk in enumerate(edit.hunks, 1):
-            placed = _place(FileIndex(current), hunk, number, options, among)
-            placed.outcome.claimed_line = hunk.old_start
-            results.append(placed.outcome)
-            if placed.change is not None:
-                current = placed.change.put_into(current)
-        if any(item.status is Status.REJECTED for item in results):
-            return list(lines), results, False
-        return current, results, False
-
-    index = FileIndex(list(lines))
-    changes: list[tuple[int, _Change]] = []
-    first: dict[Hunk, int] = {}
-    for number, hunk in enumerate(edit.hunks, 1):
-        if first.setdefault(hunk, number) != number:
-            # Models get stuck and write a hunk again and again; it asks for one change.
-            same = results[first[hunk] - 1]
-            results.append(replace(same, index=number) if same.status is Status.REJECTED else HunkResult(
-                number, Status.ALREADY_APPLIED, hunk.header, line=same.line, claimed_line=hunk.old_start,
-                message=f"the hunk repeats hunk {first[hunk]}"))
-            continue
-        placed = _place(index, hunk, number, options, among)
-        placed.outcome.claimed_line = hunk.old_start
-        results.append(placed.outcome)
-        at_end = placed.at_end
-        if placed.change is not None:
-            changes.append((number, placed.change))
-    changes.sort(key=lambda item: (item[1].start, item[1].length, item[0]))
-    for number, (other, change) in _overlaps(changes).items():
-        item = results[number - 1]
-        results[number - 1] = HunkResult(
-            number, Status.REJECTED, item.header, claimed_line=item.claimed_line, reason=Reason.AMBIGUOUS,
-            message=f"overlaps hunk {other} (lines {change.start + 1} to "
-                    f"{change.start + max(change.length, 1)})",
-        )
-    if any(item.status is Status.REJECTED for item in results):
-        return list(lines), results, False
-    pieces = [(change.spots(piece)[0], piece) for _, change in changes for piece in change.pieces]
-    pieces.sort(key=lambda item: item[0])
-    return _Change(0, len(lines), [piece for _, piece in pieces]).put_into(lines), results, at_end
+MARK = "\ufeff"  # the byte order mark
 
 
 def _status(results: list[HunkResult]) -> Status:
@@ -539,8 +55,29 @@ def _added_content(edit: FileEdit) -> list[str]:
     return lines
 
 
-def _new_text(edit: FileEdit) -> str:
-    return Body([], False).render(_added_content(edit), not edit.new_no_newline)
+def _made(edit: FileEdit, options: Options, evidence: Evidence, name: str | None) -> FileResult:
+    """The file that the patch makes: its text, and what had to be repaired for it."""
+    lines = _added_content(edit)
+    text = Body([], False).render(lines, not edit.new_no_newline)
+    result = FileResult(name, "add", Status.APPLIED, text=text)
+    if options.mode == "exact" or _is_result(edit, text):
+        return result
+    settled = settle_new(lines, name, evidence)
+    if not settled.notes:
+        return result
+    result.text = Body([], False).render([line or "" for line in settled.lines], not edit.new_no_newline)
+    sure = 1.0 if _is_result(edit, result.text) else min((REPAIR[name] for name in settled.repairs), default=1.0)
+    if sure < options.min_confidence:
+        return FileResult(name, "add", Status.REJECTED, reason=Reason.UNCERTAIN,
+                          message=f"the file needs a repair, and its confidence is only {sure:g}")
+    result.hunks = [HunkResult(1, Status.APPLIED, line=1, message="; ".join(settled.notes), confidence=sure,
+                               repairs=tuple(sorted(settled.repairs)))]
+    return result
+
+
+def _same_text(text: str, made: FileResult) -> bool:
+    """Whether a file that exists already has the content that the patch wants to give it."""
+    return made.ok and same_lines(Body.of(text.removeprefix(MARK)).lines, Body.of((made.text or "").removeprefix(MARK)).lines)
 
 
 def _refused(edit: FileEdit, path: str | None) -> FileResult:
@@ -553,19 +90,58 @@ def _content_mismatch(path: str | None) -> FileResult:
                       message="the file content differs from the lines the patch deletes")
 
 
-def _deletes_exactly(edit: FileEdit, text: str) -> bool:
+def _deletes_exactly(edit: FileEdit, text: str, options: Options) -> bool:
     """Whether the lines a deletion shows, if it shows any, are the whole file."""
+    text = text if _shows_mark(edit) else text.removeprefix(MARK)
     if not edit.hunks:
-        return True
+        return not (options.mode == "exact" and edit.well_formed and text)
     ops = [op for hunk in edit.hunks for op in hunk.ops]
     if any(op.kind == "+" for op in ops):
         return False
+    if options.mode == "exact":
+        return text == "\n".join(op.text for op in ops) + ("" if edit.old_no_newline else "\n")
     return [rstrip(op.text) for op in ops] == [rstrip(line) for line in Body.of(text).lines]
 
 
-def update_text(text: str, edit: FileEdit, options: Options = DEFAULT) -> FileResult:
+def _is_version(text: str, name: str) -> bool:
+    """Whether git calls this content by the name that stands in the ``index`` line of a diff."""
+    content = text.encode("utf-8", "surrogateescape")
+    return any(hashlib.new(kind, b"blob %d\x00" % len(content) + content, usedforsecurity=False).hexdigest().startswith(name)
+               for kind in ("sha1", "sha256"))
+
+
+def _is_result(edit: FileEdit, text: str | None) -> bool:
+    """Whether a text is the content that git's ``index`` line names as the result of the diff."""
+    return edit.ids is not None and text is not None and _is_version(text, edit.ids[1])
+
+
+def _shows_mark(edit: FileEdit) -> bool:
+    """Whether the lines that a diff repeats begin with the byte order mark of the file."""
+    return edit.well_formed and any(op.kind != "+" and op.text.startswith(MARK) for hunk in edit.hunks[:1] for op in hunk.ops)
+
+
+def _from_proven_version(text: str, edit: FileEdit, options: Options) -> FileResult | None:
+    """The result when git's names prove that the diff was made from, or leads to, exactly this text."""
+    if edit.ids is None or not edit.well_formed or not edit.hunks:
+        return None
+    old, new = edit.ids
+    if options.detect_already_applied and _is_version(text, new):
+        return FileResult(edit.path, edit.kind, Status.ALREADY_APPLIED, [
+            HunkResult(number, Status.ALREADY_APPLIED, hunk.header, line=max(hunk.new_start or 1, 1), claimed_line=hunk.old_start,
+                       message="the change is already present in the file")
+            for number, hunk in enumerate(edit.hunks, 1)], new_path=edit.new_path, text=text)
+    if not _is_version(text, old):
+        return None
+    result = _updated(text, edit, options, Evidence(), proven=True)
+    sure = result.ok and (_is_version(result.text or "", new) or all(hunk.before for hunk in edit.hunks))
+    return result if sure else None
+
+
+def _updated(text: str, edit: FileEdit, options: Options, evidence: Evidence, proven: bool = False) -> FileResult:
     body = Body.of(text)
-    new_lines, results, at_end = _apply_hunks(body.lines, edit, options)
+    another = not proven and edit.well_formed and edit.ids is not None
+    job = Job(options, edit, evidence, proven, another, body.open_end, body.final or not body.lines)
+    new_lines, results, at_end = place_hunks(body.lines, job)
     status = _status(results)
     result = FileResult(edit.path, edit.kind, status, results, new_path=edit.new_path)
     if status is Status.REJECTED:
@@ -575,6 +151,41 @@ def update_text(text: str, edit: FileEdit, options: Options = DEFAULT) -> FileRe
     result.text = body.render(new_lines, _final_newline(edit, body, at_end))
     if result.text != text:
         result.status = Status.APPLIED
+    return result
+
+
+def update_text(text: str, edit: FileEdit, options: Options = DEFAULT, evidence: Evidence | None = None,
+                name: str | None = None) -> FileResult:
+    """Apply the hunks of one file to its text.
+
+    ``evidence`` is what the rest of the patch says about its characters, and ``name`` the name of the file when the
+    patch does not give it.
+    """
+    proven = _from_proven_version(text, edit, options)
+    if proven is not None:
+        return proven
+    mark = MARK if text.startswith(MARK) and not _shows_mark(edit) else ""
+    result = _weighed(text[len(mark) :], edit, options, Evidence() if evidence is None else evidence, edit.new_path or name or edit.path)
+    result.text = mark + result.text if result.text else ""
+    if result.changed and _is_result(edit, result.text):  # then every repair was right
+        for hunk in result.hunks:
+            hunk.confidence = 1.0 if hunk.status is Status.APPLIED else None
+    return result
+
+
+def _weighed(text: str, edit: FileEdit, options: Options, known: Evidence, name: str | None) -> FileResult:
+    """Apply the hunks with the characters of the patch that are meant, as far as anything proves it."""
+    own = Evidence(set(known.altered))
+    result = _updated(text, edit, options, own)
+    # The language of the file can be the proof: it was valid before, and is not with the characters as sent.
+    if own.sent and result.changed and [*reads(name, text, result.text or "")] == [True, False]:
+        for kinds in (kinds for size in range(1, len(own.sent) + 1) for kinds in itertools.combinations(sorted(own.sent), size)):
+            restored = _updated(text, edit, options, Evidence(set(own.altered), certain=frozenset(kinds)))
+            if all(reads(name, restored.text or "")):
+                result, own = restored, Evidence(own.altered | set(kinds), own.open - set(kinds))
+                break
+    known.altered |= own.altered
+    known.open |= own.open
     return result
 
 
@@ -602,42 +213,49 @@ def apply_to_text(
     Line endings (LF or CRLF) and the presence of a final newline are kept.
     """
     options = options or DEFAULT
-    parsed = parse_patch(patch) if isinstance(patch, str) else patch
-    bom = "\ufeff" if text.startswith("\ufeff") else ""
-    done: list[FileResult] = []
-    current = text[len(bom) :]
-    for edit in _pick_edits(parsed, path):
-        result = _apply_edit_to_text(current, edit, options)
-        done.append(result)
-        if not result.ok:
-            break
-        current = result.text or ""
+    parsed = parse_patch(patch, options.mode == "exact") if isinstance(patch, str) else patch
+    edits = _pick_edits(parsed, path)
+    evidence = Evidence()
+    done, current = _edit_in_turn(text, edits, options, evidence, path)
+    if evidence.open & evidence.altered:  # a later change has shown what happened to the characters of this patch
+        done, current = _edit_in_turn(text, edits, options, Evidence(evidence.altered), path)
     result = done[-1]
     if len(done) > 1:
         result.hunks = [replace(hunk, index=number) for number, hunk in enumerate(
             (hunk for part in done for hunk in part.hunks), 1)]
         if result.ok and any(part.changed for part in done):
             result.status = Status.APPLIED
-    result.text = text if not result.ok else bom + current if current else ""
+    result.text = current if result.ok else text
     return result
 
 
-def _apply_edit_to_text(text: str, edit: FileEdit, options: Options) -> FileResult:
+def _edit_in_turn(text: str, edits: list[FileEdit], options: Options, evidence: Evidence,
+                  name: str | None) -> tuple[list[FileResult], str]:
+    done: list[FileResult] = []
+    for edit in edits:
+        done.append(_apply_edit_to_text(text, edit, options, evidence, name))
+        if not done[-1].ok:
+            break
+        text = done[-1].text or ""
+    return done, text
+
+
+def _apply_edit_to_text(text: str, edit: FileEdit, options: Options, evidence: Evidence, name: str | None) -> FileResult:
     if edit.problem:
         return _refused(edit, edit.path)
     if edit.kind == "add":
-        content = _added_content(edit)
+        made = _made(edit, options, evidence, edit.path or name)
         if not text:
-            return FileResult(edit.path, "add", Status.APPLIED, text=_new_text(edit))
-        if not _same_lines(Body.of(text).lines, content):
+            return replace(made, path=edit.path)
+        if not _same_text(text, made):
             return FileResult(edit.path, "add", Status.REJECTED, reason=Reason.FILE_EXISTS,
                               message="the file already has different content")
         return FileResult(edit.path, "add", Status.ALREADY_APPLIED, text=text)
     if edit.kind == "delete":
-        if not _deletes_exactly(edit, text):
+        if not _deletes_exactly(edit, text, options):
             return _content_mismatch(edit.path)
         return FileResult(edit.path, "delete", Status.APPLIED, text="")
-    return update_text(text, edit, options)
+    return update_text(text, edit, options, evidence, name)
 
 
 class _Workspace:
@@ -647,10 +265,13 @@ class _Workspace:
     (through a symbolic link) is one file.
     """
 
-    def __init__(self, root: Path, options: Options) -> None:
+    def __init__(self, root: Path, options: Options, evidence: Evidence) -> None:
         self.root = root
         self.options = options
+        self.evidence = evidence
         self.files: dict[Path, TextFile | None] = {}
+        self.leaving: set[Path] = set()  # files that a later part of the same diff moves or deletes
+        self.aside: dict[Path, TextFile] = {}  # and their content, once another file has taken the name
         self.changed: set[Path] = set()
         self.touched: set[Path] = set()
 
@@ -683,30 +304,54 @@ class _Workspace:
         if self._key(entry).is_dir() or any(entry in path.parents for path in planned):
             return "a directory has this name"
         for parent in entry.parents:
-            if parent in planned or parent.is_file():
+            if parent in planned or (parent.is_file() and parent not in self.files):
                 return f"{parent.name} is a file, not a directory"
         return ""
 
-    def load(self, entry: Path) -> TextFile:
+    def set_aside(self, entry: Path) -> None:
+        """Keep the content of a file whose name is needed before its own turn comes to leave."""
         key = self._key(entry)
-        content = self.files.get(key)
+        if key in self.leaving and self.exists(entry) and key not in self.aside:
+            self.aside[key] = self.load(entry, foreign=True, binary=True)
+            self.files[key] = None
+
+    def load(self, entry: Path, foreign: bool = False, binary: bool = False) -> TextFile:
+        """The text of a file. ``foreign`` accepts one that is not UTF-8, ``binary`` one that is no text."""
+        key = self._key(entry)
+        content = self.aside.get(key) or self.files.get(key)
         if content is None:
             content = self.files[key] = read_text(key)
+        if content.binary and not binary:
+            raise NotTextError("the file is binary")
+        if content.foreign and not foreign:
+            raise NotTextError("the file is not UTF-8 text")
         return content
 
-    def store(self, entry: Path, text: str, like: TextFile | None = None) -> None:
+    def store(self, entry: Path, text: str, like: TextFile) -> None:
         key = self._key(entry)
-        self.files[key] = replace(like, text=text) if like else TextFile(text)
+        self.files[key] = replace(like, text=text)
         self.changed.add(key)
 
     def remove(self, entry: Path) -> None:
         """Remove a file; of a symbolic link only the link itself."""
         key = entry if entry.is_symlink() else self._key(entry)
-        self.files[key] = None
-        self.changed.add(key)
+        if self.aside.pop(key, None) is None:  # otherwise another file has this name by now
+            self.files[key] = None
+            self.changed.add(key)
 
-    def commit(self) -> None:
-        write_all({path: self.files[path] for path in sorted(self.changed)})
+    def commit(self, backup_file: Path | None) -> Backup:
+        """Write all changes and return the way back. A backup file is on disk before the first file is replaced."""
+        contents = {path: None if (content := self.files[path]) is None else stored(content) for path in sorted(self.changed)}
+        backup = Backup.of(self.root, contents)
+        if backup_file is not None:
+            backup.save(backup_file)
+        try:
+            write_all(contents, token=backup.token)
+        except BaseException:
+            if backup_file is not None:
+                backup_file.unlink(missing_ok=True)
+            raise
+        return backup
 
 
 def _reject(rel: str | None, edit: FileEdit, reason: Reason, message: str) -> FileResult:
@@ -717,9 +362,11 @@ def _create(ws: _Workspace, rel: str, full: Path, edit: FileEdit, message: str =
     obstacle = ws.obstacle(full)
     if obstacle:
         return _reject(rel, edit, Reason.FILE_EXISTS, obstacle)
-    text = _new_text(edit)
-    ws.store(full, text)
-    return FileResult(rel, "add", Status.APPLIED, text=text, message=message)
+    result = _made(edit, ws.options, ws.evidence, rel)
+    if result.ok:
+        ws.store(full, result.text or "", TextFile("", with_execution(None, edit.executable)))
+        result.message = message
+    return result
 
 
 def _apply_file(ws: _Workspace, edit: FileEdit, default_path: str | None) -> FileResult:
@@ -757,7 +404,7 @@ def _apply_file(ws: _Workspace, edit: FileEdit, default_path: str | None) -> Fil
 def _add_file(ws: _Workspace, rel: str, full: Path, edit: FileEdit) -> FileResult:
     if not ws.exists(full):
         return _create(ws, rel, full, edit)
-    if _same_lines(Body.of(ws.load(full).text).lines, _added_content(edit)):
+    if _same_text(ws.load(full).text, _made(edit, ws.options, ws.evidence, rel)):
         return FileResult(rel, "add", Status.ALREADY_APPLIED,
                           message="the file already exists with this content")
     return _reject(rel, edit, Reason.FILE_EXISTS, "the file already exists with different content")
@@ -768,8 +415,13 @@ def _delete_file(ws: _Workspace, rel: str, full: Path, edit: FileEdit) -> FileRe
         return _reject(rel, edit, Reason.FILE_MISSING, "this is a directory, not a file")
     if not ws.exists(full) and not full.is_symlink():
         return FileResult(rel, "delete", Status.ALREADY_APPLIED, message="the file does not exist")
-    if edit.hunks and not _deletes_exactly(edit, ws.load(full).text):
-        return _content_mismatch(rel)
+    if edit.hunks or (ws.options.mode == "exact" and edit.well_formed):
+        content = ws.load(full, foreign=edit.well_formed)
+        options = replace(ws.options, mode="exact") if content.foreign else ws.options
+        if not _deletes_exactly(edit, content.text, options):
+            if content.foreign:
+                raise NotTextError("the file is not UTF-8 text, and the patch does not fit it exactly")
+            return _content_mismatch(rel)
     ws.remove(full)
     return FileResult(rel, "delete", Status.APPLIED)
 
@@ -808,7 +460,7 @@ def _update_file(
 ) -> FileResult:
     if not ws.exists(full):
         if target is not None and ws.exists(target):
-            moved = update_text(ws.load(target).text, edit, ws.options)
+            moved = update_text(ws.load(target).text, edit, ws.options, ws.evidence, edit.new_path)
             if not edit.hunks or moved.status is Status.ALREADY_APPLIED:
                 return FileResult(rel, "update", Status.ALREADY_APPLIED, moved.hunks,
                                   new_path=edit.new_path, message="the file is already moved")
@@ -817,12 +469,24 @@ def _update_file(
         others = [name for name in edit.readings if name != rel]
         return _reject(rel, edit, Reason.FILE_MISSING,
                        "the file does not exist" + (f", and neither does {' or '.join(others)}" if others else ""))
-    current = ws.load(full)
-    result = update_text(current.text, edit, ws.options)
+    current = ws.load(full, edit.well_formed or not edit.hunks, not edit.hunks)
+    # In a file that is not UTF-8 only the same bytes prove anything, so nothing can be repaired.
+    options = replace(ws.options, mode="exact") if current.foreign else ws.options
+    result = update_text(current.text, edit, options, ws.evidence, rel)
+    if current.foreign and not result.ok:
+        raise NotTextError("the file is not UTF-8 text, and the patch does not fit it exactly")
     result.path = rel
     if result.status is Status.REJECTED:
         return result
+    mode = with_execution(current.mode, edit.executable)
+    if mode != current.mode:
+        current = replace(current, mode=mode)
+        result.status = Status.APPLIED
+        result.message = "made executable" if edit.executable else "made not executable"
+    elif not edit.hunks and edit.new_path is None:
+        result.status = Status.ALREADY_APPLIED
     if target is not None and target != full:
+        ws.set_aside(target)
         obstacle = "the target of the move already exists" if ws.exists(target) else ws.obstacle(target)
         if obstacle:
             return FileResult(rel, "update", Status.REJECTED, result.hunks, new_path=edit.new_path,
@@ -860,6 +524,7 @@ def apply_to_dir(
     dry_run: bool = False,
     partial: bool = False,
     default_path: str | None = None,
+    backup: str | Path | None = None,
 ) -> PatchResult:
     """Apply a patch to files under ``root``.
 
@@ -867,23 +532,43 @@ def apply_to_dir(
     write the files for which every edit succeeded). Writes are atomic per file,
     are undone when one of them fails, and keep line endings, a UTF-8 byte order
     mark and file permissions.
+
+    ``result.undo()`` takes the whole patch back. ``backup`` names a file that keeps
+    the way back for later, or for the case that the program is interrupted while it
+    writes: ``Backup.load(file).restore()`` or ``brillq-patch undo file``.
     """
     options = options or DEFAULT
-    parsed = parse_patch(patch) if isinstance(patch, str) else patch
+    parsed = parse_patch(patch, options.mode == "exact") if isinstance(patch, str) else patch
     folder = Path(root)
     if not folder.is_dir():
         code = errno.ENOTDIR if folder.exists() else errno.ENOENT
         raise OSError(code, "no such project directory", str(root))
-    ws = _Workspace(folder.resolve(), options)
-    report = PatchResult(parsed.format, warnings=list(parsed.warnings), dry_run=dry_run)
-    touched: list[set[Path]] = []
-    for edit in parsed.files:
-        ws.touched = set()
-        report.files.append(_apply_file(ws, edit, default_path))
-        touched.append(ws.touched)
-    if partial and not report.ok:
-        _leave_out_rejected(ws, report.files, touched)
+    ws, files = _carry_out(folder.resolve(), parsed, options, default_path, partial, Evidence())
+    if ws.evidence.open & ws.evidence.altered:  # a later change has shown what happened to the characters of this patch
+        ws, files = _carry_out(folder.resolve(), parsed, options, default_path, partial, Evidence(ws.evidence.altered))
+    report = PatchResult(parsed.format, files, warnings=list(parsed.warnings), dry_run=dry_run)
     if not dry_run and (report.ok or partial) and ws.changed:
-        ws.commit()
+        backup_file = None if backup is None else Path(backup).resolve()
+        if backup_file in ws.changed:
+            raise ValueError(f"the patch changes {backup}, so it cannot keep the backup")
+        report.backup = ws.commit(backup_file)
         report.written = True
     return report
+
+
+def _carry_out(root: Path, patch: Patch, options: Options, default_path: str | None, partial: bool,
+               evidence: Evidence) -> tuple[_Workspace, list[FileResult]]:
+    """Apply every edit in memory."""
+    ws = _Workspace(root, options, evidence)
+    results: list[FileResult] = []
+    touched: list[set[Path]] = []
+    for number, edit in enumerate(patch.files):
+        ws.touched = set()
+        if edit.well_formed and edit.new_path:
+            ws.leaving = {(root / later.path).resolve() for later in patch.files[number + 1 :]
+                          if later.path and (later.new_path or later.kind == "delete")}
+        results.append(_apply_file(ws, edit, default_path))
+        touched.append(ws.touched)
+    if partial and not all(item.ok for item in results):
+        _leave_out_rejected(ws, results, touched)
+    return ws, results

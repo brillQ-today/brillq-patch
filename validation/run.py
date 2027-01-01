@@ -1,4 +1,4 @@
-"""Apply patches that language models wrote as text, with four tools, and check what came out.
+"""Apply patches that language models wrote as text, with six tools, and check what came out.
 
 The patches are the predictions of the six retrieval baselines on SWE-bench Lite, published by the authors of
 SWE-bench. In these runs the model writes the diff itself; no tool made it with ``git diff``. The files they
@@ -16,6 +16,7 @@ from __future__ import annotations
 import argparse
 import ast
 import collections
+import contextlib
 import difflib
 import hashlib
 import json
@@ -48,13 +49,14 @@ LICENCES = {
     "scikit-learn/scikit-learn": "BSD-3-Clause", "sphinx-doc/sphinx": "BSD-2-Clause", "sympy/sympy": "BSD-3-Clause",
 }
 GIT, TOLERANT, GNU, OURS = "git apply", "git apply, tolerant", "GNU patch", "brillQ Patch"
+LIBRARIES = MPATCH, PURE = "mpatch", "purepatch"
 COMMANDS = {
     GIT: ["git", "apply"],
     TOLERANT: ["git", "apply", "--recount", "--ignore-whitespace"],
     # As in swebench/harness/run_evaluation.py of SWE-bench at 02e7a74.
     GNU: ["patch", "--batch", "--forward", "--fuzz=5", "-p1", "-i"],
 }
-TOOLS = (*COMMANDS, OURS)
+TOOLS = (*COMMANDS, *LIBRARIES, OURS)
 HALVES = ("held out", "development")
 SAMPLE = 40
 
@@ -177,6 +179,24 @@ def half(instance: str) -> str:
 # ------------------------------------------------------------------------------------------------ the tools
 
 
+def run_library(tool: str, root: Path, patch: str) -> bool:
+    """Apply a patch with a Python library, called as its documentation shows for a whole folder, all or nothing."""
+    with contextlib.suppress(Exception):  # they refuse by an exception, or by False
+        if tool == OURS:
+            from brillq_patch import apply_to_dir
+
+            return apply_to_dir(root, patch).ok
+        if tool == MPATCH:
+            import mpatch
+
+            return mpatch.apply_directory(patch, root, atomic=True)
+        import purepatch
+
+        done = purepatch.apply_files(patch, root=str(root))
+        return bool(done) and done.ok
+    return False
+
+
 def snapshot(root: Path) -> dict[str, bytes]:
     """The files under a folder, without the copies that GNU patch leaves behind."""
     return {path.relative_to(root).as_posix(): path.read_bytes() for path in sorted(root.rglob("*"))
@@ -191,13 +211,8 @@ def run_tool(tool: str, case: dict) -> dict[str, bytes] | None:
         for path, data in case["files"].items():
             (root / path).parent.mkdir(parents=True, exist_ok=True)
             (root / path).write_bytes(data)
-        if tool == OURS:
-            from brillq_patch import PatchParseError, apply_to_dir
-
-            try:
-                done = apply_to_dir(root, case["patch"]).ok
-            except PatchParseError:
-                done = False
+        if tool not in COMMANDS:
+            done = run_library(tool, root, case["patch"])
         else:
             patch = Path(name, "model.patch")
             patch.write_bytes(case["patch"].encode("utf-8", "surrogatepass"))
@@ -524,7 +539,7 @@ def by_hand(rows: list[dict]) -> dict:
     notes = json.loads((HERE / "read_by_hand.json").read_text(encoding="utf-8"))
     summary: dict[str, dict] = {}
     for group in (MISQUOTED, DOUBT):
-        for tool in (GNU, OURS):
+        for tool in (GNU, *LIBRARIES, OURS):
             applied = {f"{row['model']}/{row['instance']}": row["tools"][tool]["breaks Python"] for row in rows
                        if row["half"] == "held out" and row["group"] == group and row["tools"][tool]["outcome"] != "refused"}
             drawn = sorted(applied, key=lambda name: hashlib.sha256(name.encode()).hexdigest())[:SAMPLE]
@@ -533,7 +548,7 @@ def by_hand(rows: list[dict]) -> dict:
                 print(f"read_by_hand.json is not about the patches that {tool} applies ({group}):",
                       sorted(set(drawn) ^ set(verdicts)), file=sys.stderr)
             tally = collections.Counter(verdict.split(":")[0] for name, verdict in verdicts.items() if name in drawn)
-            bad = sum(tally[verdict] for verdict in ("wrong place", "wrong depth", "part left out"))
+            bad = sum(tally[verdict] for verdict in ("wrong place", "wrong depth", "part left out", "more than asked"))
             summary.setdefault(group, {})[tool] = {
                 "applied": len(applied), "read": len(drawn), **dict(sorted(tally.items())),
                 "not as the patch asks, share of those read": wilson(bad, len(drawn)),

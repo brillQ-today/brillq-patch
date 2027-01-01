@@ -1,0 +1,72 @@
+{
+  "the file is the one the patch was made from": {
+    "patches": 282,
+    "results": {
+      "brillQ Patch": {
+        "right": 282,
+        "refused": 0,
+        "wrong": 0
+      },
+      "brillQ Patch, exact": {
+        "right": 282,
+        "refused": 0,
+        "wrong": 0
+      },
+      "mpatch": {
+        "right": 239,
+        "refused": 29,
+        "wrong": 14
+      },
+      "purepatch": {
+        "right": 265,
+        "refused": 7,
+        "wrong": 10
+      },
+      "git apply": {
+        "right": 282,
+        "refused": 0,
+        "wrong": 0
+      },
+      "GNU patch": {
+        "right": 281,
+        "refused": 0,
+        "wrong": 1
+      }
+    }
+  },
+  "the file has four more lines at its top": {
+    "patches": 225,
+    "results": {
+      "brillQ Patch": {
+        "right": 208,
+        "refused": 17,
+        "wrong": 0
+      },
+      "brillQ Patch, exact": {
+        "right": 210,
+        "refused": 15,
+        "wrong": 0
+      },
+      "mpatch": {
+        "right": 191,
+        "refused": 18,
+        "wrong": 16
+      },
+      "purepatch": {
+        "right": 207,
+        "refused": 0,
+        "wrong": 18
+      },
+      "git apply": {
+        "right": 130,
+        "refused": 80,
+        "wrong": 15
+      },
+      "GNU patch": {
+        "right": 210,
+        "refused": 0,
+        "wrong": 15
+      }
+    }
+  }
+}

@@ -1,1 +1,3 @@
-# run.py needs no packages besides the library itself. It calls two programs: git and GNU patch.
+# Two libraries that apply patches, to compare with. run.py also calls two programs: git and GNU patch.
+mpatch==1.8.1
+purepatch==0.1.1

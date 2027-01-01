@@ -11,21 +11,27 @@
 
 from __future__ import annotations
 
+import contextlib
 import difflib
 import re
 from collections.abc import Iterable
+from dataclasses import dataclass, replace
+from datetime import datetime
 
 from .model import FileEdit, Hunk, Op, Patch, PatchParseError, Reason
 
 HUNK_HEADER = re.compile(
-    r"^@@+[ \t]*(?:-(\d+)(?:,(\d+))?[ \t]*)?(?:\+(\d+)(?:,(\d+))?[ \t]*)?@@+(.*)$"
+    r"^@@+[ \t]*(?:-(\d+)(?:,(\d+))?[ \t]*)?(?:\+(\d+)(?:,(\d+))?[ \t]*)?(?:@@+(.*)|$)"
 )
-LOOSE_HUNK = re.compile(r"^@@+(?![ \t]*-?\d)(.*)$")
+# Lines that diff, Subversion and others write above the --- line of a file.
+PREAMBLE = re.compile(r"^(?:diff |Index: |={10,}$|Only in |index [0-9a-f]+\.\.[0-9a-f]+)")
 FENCE = re.compile(r"^(```|~~~)")
 GIT_HEADER = re.compile(r"^diff --git (.+)$")
 GIT_PATHS = re.compile(r'^("(?:\\.|[^"\\])*"|\S+) ("(?:\\.|[^"\\])*"|\S+)$')
-COMBINED_HUNK = re.compile(r"^@@@+ -\d")
+COMBINED = re.compile(r"^@@@+ -\d")
 BINARY = re.compile(r"^(Binary files .+ differ|GIT binary patch)$")
+GIT_IDS = re.compile(r"^index ([0-9a-f]{7,64})\.\.([0-9a-f]{7,64})(?: \d+)?$")
+GIT_MODE = re.compile(r"^(old mode|new mode|new file mode|deleted file mode|index [0-9a-f]+\.\.[0-9a-f]+) (\d{6})$")
 GIT_VERSION = re.compile(r"^\d+\.\d+[\w.]*( \(.*\))?\s*$")
 ESCAPE = re.compile(rb"\\([0-7]{3}|.)")
 CONTROL = {b"a": b"\a", b"b": b"\b", b"f": b"\f", b"n": b"\n", b"r": b"\r", b"t": b"\t", b"v": b"\v"}
@@ -62,10 +68,13 @@ AP_FILE = re.compile(r"^\*\*\*\s*(Update|Add|Delete) File:\s*(.+?)\s*$")
 AP_MOVE = re.compile(r"^\*\*\*\s*Move to:\s*(.+?)\s*$")
 AP_EOF = re.compile(r"^\*\*\*\s*End of File\s*$")
 DEV_NULL = "/dev/null"
+GIT_MARKS = {"a/", "b/", "c/", "i/", "o/", "w/", "1/", "2/"}  # what git puts before a name, by its settings
 
 
 def split_lines(text: str) -> list[str]:
-    text = text.removeprefix("\ufeff").replace("\r\n", "\n").replace("\r", "\n")
+    text = text.removeprefix("\ufeff").replace("\r\n", "\n")
+    if "\n" not in text:
+        text = text.replace("\r", "\n")
     lines = text.split("\n")
     if lines and lines[-1] == "":
         lines.pop()
@@ -80,9 +89,7 @@ def detect_format(text: str) -> str:
             return "apply_patch"
         if SR_START.match(line):
             return "search_replace"
-        if HUNK_HEADER.match(line) or GIT_HEADER.match(line):
-            return "unified"
-        if line.startswith("@@") and LOOSE_HUNK.match(line):
+        if line.startswith("@@") or GIT_HEADER.match(line):
             return "unified"
         if (
             line.startswith("--- ")
@@ -95,14 +102,31 @@ def detect_format(text: str) -> str:
     )
 
 
-def parse_patch(text: str) -> Patch:
-    """Parse ``text`` in whichever supported format it uses."""
+def parse_patch(text: str, exact: bool = False) -> Patch:
+    """Parse ``text`` in whichever supported format it uses.
+
+    A unified diff without any damage is read by its counts, so that its lines stay as they are.
+    ``exact`` accepts nothing else, and no damage in the other formats either.
+    """
+    from .strict import parse_strict
+
     fmt = detect_format(text)
-    if fmt == "apply_patch":
-        return parse_apply_patch(text)
-    if fmt == "search_replace":
-        return parse_search_replace(text)
-    return parse_unified(text)
+    if fmt == "unified":
+        try:
+            return parse_strict(text)
+        except PatchParseError:
+            if exact:
+                raise
+            return parse_unified(text)
+    patch = parse_apply_patch(text) if fmt == "apply_patch" else parse_search_replace(text)
+    if exact:
+        if patch.warnings:
+            raise PatchParseError(f"The patch is not well formed: {patch.warnings[0]}.")
+        for edit in patch.files:
+            for op in (op for hunk in edit.hunks for op in hunk.ops):
+                if op.assumed and op.text.strip():
+                    raise PatchParseError(f"The patch is not well formed: a line has no prefix: {op.text.strip()[:60]}")
+    return patch
 
 
 # --------------------------------------------------------------------------- paths
@@ -120,11 +144,12 @@ def _unescape(path: str) -> str:
     return ESCAPE.sub(decode, path.encode("utf-8")).decode("utf-8", "replace")
 
 
-def _header_names(old: str, new: str) -> tuple[str | None, str | None, tuple[str, ...]]:
+def header_names(old: str, new: str) -> tuple[str | None, str | None, tuple[str, ...]]:
     """The two names in the header of a diff, and every reading when ``a/`` or ``b/`` can be a folder.
 
     Git puts ``a/`` before the old name and ``b/`` before the new one. The same letter on both
-    sides, or a letter on one side alone, can be a folder of the project as well.
+    sides, or a letter on one side alone, can be a folder of the project as well. Git with other
+    settings and ``diff -r old new`` put other folders there, which are no part of the name either.
     """
     full = [clean_path(old, prefix=True), clean_path(new, prefix=True)]
     marks = [(name or "")[:2] if (name or "").startswith(("a/", "b/")) else "" for name in full]
@@ -133,19 +158,41 @@ def _header_names(old: str, new: str) -> tuple[str | None, str | None, tuple[str
     if full[1] == DEV_NULL and marks[0] == "a/":
         marks[1] = "b/"
     names = clean_path(old), clean_path(new)
-    if marks in (["a/", "b/"], ["b/", "a/"], ["", ""]):
+    if marks in (["a/", "b/"], ["b/", "a/"]):
         return *names, ()
-    return *names, tuple(dict.fromkeys(name for name in (*reversed(names), *full) if name and name != DEV_NULL))
+    inner = _below(*full) if marks == ["", ""] else None
+    if inner is None and marks == ["", ""]:
+        return *names, ()
+    first = [inner] if inner and {name[:2] for name in full if name and name != DEV_NULL} <= GIT_MARKS else []
+    every = (*first, *reversed(names), *full, inner)
+    return *names, tuple(dict.fromkeys(name for name in every if name and name != DEV_NULL))
 
 
-def _git_paths(rest: str) -> tuple[str | None, str | None, tuple[str, ...]]:
+def _below(old: str | None, new: str | None) -> str | None:
+    """The name without its first folder when this folder is all that the two names differ in."""
+    inner = {name.partition("/")[2] for name in (old, new) if name and name != DEV_NULL}
+    tops = {name.partition("/")[0] + "/" for name in (old, new) if name and name != DEV_NULL}
+    if len(inner) == 1 and (len(tops) == 2 or (DEV_NULL in (old, new) and tops <= GIT_MARKS)):
+        return inner.pop() or None
+    return None
+
+
+def _before_all_time(header: str) -> bool:
+    """Whether a name in the header of a diff has the time stamp of a file that does not exist."""
+    stamp = re.search(r"\s(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2})(?:\.0+)? ?([+-]\d{4}|Z)$", header.rstrip())
+    with contextlib.suppress(ValueError):
+        return stamp is not None and datetime.strptime(" ".join(stamp.groups()), "%Y-%m-%d %H:%M:%S %z").timestamp() == 0
+    return False
+
+
+def git_paths(rest: str) -> tuple[str | None, str | None, tuple[str, ...]]:
     """The two paths of a ``diff --git`` line, which may be quoted or contain spaces."""
     match = GIT_PATHS.match(rest.strip())
     if match:
-        return _header_names(match.group(1), match.group(2))
+        return header_names(match.group(1), match.group(2))
     old, new = rest[: len(rest) // 2], rest[len(rest) // 2 + 1 :]
     if clean_path(old) == clean_path(new):
-        return _header_names(old, new)
+        return header_names(old, new)
     return None, None, ()
 
 
@@ -170,7 +217,7 @@ def clean_path(raw: str, git: bool = True, prefix: bool = False) -> str | None:
         path = path.split("\t", 1)[0]
     path = path.strip().strip("`*").strip()
     if len(path) >= 2 and path[0] == path[-1] and path[0] in "\"'":
-        quoted = git and path[0] == '"' and path[1:3] in ("a/", "b/")
+        quoted = git and path[0] == '"' and path[1:3] in GIT_MARKS
         path = _unescape(path[1:-1]) if quoted else path[1:-1]
     if path == DEV_NULL:
         return DEV_NULL
@@ -314,7 +361,7 @@ def _header_from_prose(prose: list[str], before: list[str]) -> list[str]:
     return [OTHER_FILE] if sure else [MENTIONED + "\0".join(others)] if others else []
 
 
-class _FileBuilder:
+class FileBuilder:
     def __init__(self, old: str | None = None, new: str | None = None, readings: tuple[str, ...] = ()) -> None:
         self.old = old
         self.new = new
@@ -327,41 +374,113 @@ class _FileBuilder:
         self.old_no_newline = False
         self.new_no_newline = False
         self.from_git = False
-        self.mode_change = False
+        self.old_absent = self.new_absent = False
+        self.executable: bool | None = None
+        self.ids: tuple[str, str] | None = None
         self.problem: tuple[Reason, str] | None = None
 
-    @property
-    def only_mode_change(self) -> bool:
-        return self.mode_change and not (self.hunks or self.rename or self.problem)
+    def no_newline_after(self, kind: str) -> None:
+        """Note the marker for a missing newline that stands after a line of this kind."""
+        self.old_no_newline = self.old_no_newline or kind in "- "
+        self.new_no_newline = self.new_no_newline or kind in "+ "
+
+    def header_lines(self, old: str, new: str) -> None:
+        """Take in the ``---`` and ``+++`` lines. What ``diff --git`` and the lines below it say about a name counts more."""
+        names = header_names(old, new)
+        if not self.rename:
+            self.old, self.new = names[0] or self.old, names[1] or self.new
+            self.readings = self.readings if self.readings and DEV_NULL in names else names[2]
+        # diff -N gives a side without a file the time stamp of the start of all time.
+        self.old_absent, self.new_absent = _before_all_time(old), _before_all_time(new)
+        self.from_git = False
+
+    def git_line(self, line: str) -> None:
+        """Take in one of the lines that git writes between ``diff --git`` and the first hunk."""
+        if mode := GIT_MODE.match(line):
+            if mode[2] in ("120000", "160000"):
+                what = "symbolic links" if mode[2] == "120000" else "submodules"
+                self.problem = Reason.UNSUPPORTED, f"{what} cannot be changed by a patch"
+            elif mode[1] == "new mode" or mode[2] == "100755":
+                self.executable = mode[2] == "100755"
+        if ids := GIT_IDS.match(line):
+            self.ids = ids[1], ids[2]
+        elif line.startswith("new file mode"):
+            self.created = True
+        elif line.startswith("deleted file mode"):
+            self.deleted = True
+        elif line.startswith("rename from "):
+            self.rename = True
+            self.old = _renamed(line[len("rename from "):], self.old)
+        elif line.startswith("rename to "):
+            self.rename = True
+            self.new = _renamed(line[len("rename to "):], self.new)
+        elif line.startswith("copy to "):
+            self.new = _renamed(line[len("copy to "):], self.new)
+            self.problem = (
+                Reason.UNSUPPORTED,
+                "file copies cannot be applied; send the copy as a new file with its full content",
+            )
 
     def build(self) -> FileEdit:
         old, new = self.old, self.new
         if self.problem:
             return FileEdit("update", new or old, problem=self.problem)
-        if not (self.hunks or self.rename or self.created or self.deleted or DEV_NULL in (old, new)):
+        if not (self.hunks or self.rename or self.created or self.deleted or DEV_NULL in (old, new)
+                or self.executable is not None):
             return FileEdit("update", new or old, problem=NOTHING)
-        if self.created or old == DEV_NULL:
+        if self.created or old == DEV_NULL or (self.old_absent and not any(hunk.before for hunk in self.hunks)):
             return FileEdit("add", new if new != DEV_NULL else old, tuple(self.hunks),
-                            new_no_newline=self.new_no_newline, readings=self.readings)
-        if self.deleted or new == DEV_NULL:
+                            new_no_newline=self.new_no_newline, readings=self.readings, executable=self.executable)
+        if self.deleted or new == DEV_NULL or (self.new_absent and not any(hunk.after for hunk in self.hunks)):
             return FileEdit("delete", old, tuple(self.hunks), old_no_newline=self.old_no_newline,
                             readings=self.readings)
         if old and new and old != new:
             if self.rename:
                 return FileEdit("update", old, tuple(self.hunks), new_path=new,
                                 old_no_newline=self.old_no_newline,
-                                new_no_newline=self.new_no_newline)
+                                new_no_newline=self.new_no_newline, executable=self.executable)
             return FileEdit("update", new, tuple(self.hunks),
                             old_no_newline=self.old_no_newline,
                             new_no_newline=self.new_no_newline,
-                            path_candidates=(new, old), readings=self.readings)
+                            path_candidates=(new, old), readings=self.readings, executable=self.executable)
         return FileEdit("update", old or new, tuple(self.hunks),
                         old_no_newline=self.old_no_newline,
                         new_no_newline=self.new_no_newline,
-                        readings=self.readings, mentioned=tuple(dict.fromkeys(self.mentioned)))
+                        readings=self.readings, mentioned=tuple(dict.fromkeys(self.mentioned)),
+                        executable=self.executable)
 
 
 NOTHING = (Reason.NO_CHANGES, "the patch names this file but contains no change for it")
+
+
+@dataclass(frozen=True)
+class _Header:
+    """A line that begins with ``@@``: its numbers, as far as it has them, and the text in it.
+
+    ``closed`` says that the text stands after a second ``@@``, where git writes the nearest title or
+    function line above the hunk. Otherwise it is an anchor: the line that the change follows.
+    """
+
+    old_start: int | None = None
+    old_len: int | None = None
+    new_len: int | None = None
+    text: str = ""
+    closed: bool = True
+
+    @classmethod
+    def of(cls, line: str) -> _Header:
+        if match := HUNK_HEADER.match(line):
+            old, new = match[1], match[3]
+            return cls(int(old) if old else None, int(match[2] or 1) if old else None,
+                       int(match[4] or 1) if new else None, (match[5] or "").strip())
+        # Something else stands where the numbers belong, as in "@@ ... @@ def run():", or only an anchor.
+        before, *after = re.split(r"\s@@+(?=\s|$)", line.lstrip("@"), maxsplit=1)
+        title = after[0].strip() if after else ""
+        return cls(text=title or before.strip(), closed=bool(title))
+
+    @property
+    def growth(self) -> int | None:
+        return None if self.old_len is None or self.new_len is None else self.new_len - self.old_len
 
 
 def _counts_met(ops: list[Op], old_len: int | None, new_len: int | None) -> bool:
@@ -397,18 +516,17 @@ def _trim_to_counts(ops: list[Op], old_len: int | None, new_len: int | None) -> 
 def parse_unified(text: str) -> Patch:
     lines = _fenced_blocks(split_lines(text))
     warnings: list[str] = []
-    files: list[_FileBuilder] = []
-    current: _FileBuilder | None = None
+    files: list[FileBuilder] = []
+    current: FileBuilder | None = None
     ops: list[Op] | None = None
-    header: tuple[int | None, int | None, int | None, str] | None = None
+    header = _Header()
 
     def close_hunk() -> None:
-        nonlocal ops, header
-        if ops is None or current is None or header is None:
+        nonlocal ops
+        if ops is None or current is None:
             ops = None
             return
-        old_start, old_len, new_len, section = header
-        keep = _trim_to_counts(ops, old_len, new_len)
+        keep = _trim_to_counts(ops, header.old_len, header.new_len)
         if keep < len(ops):
             dropped = ops[keep:]
             if all(op.assumed for op in dropped):
@@ -424,16 +542,14 @@ def parse_unified(text: str) -> Patch:
         while ops and ops[-1].kind == " " and ops[-1].assumed and not ops[-1].text.strip():
             ops.pop()
         if ops:
-            growth = None if old_len is None or new_len is None else new_len - old_len
             current.hunks.append(
-                Hunk(tuple(ops), old_start=old_start, header=section,
-                     anchors=(section,) if section else (), growth=growth)
+                Hunk(tuple(ops), old_start=header.old_start, header=header.text,
+                     anchors=(header.text,) if header.text else (), growth=header.growth, section=header.closed)
             )
         ops = None
-        header = None
 
-    def new_file(old: str | None, new: str | None, readings: tuple[str, ...] = ()) -> _FileBuilder:
-        builder = _FileBuilder(old, new, readings)
+    def new_file(old: str | None, new: str | None, readings: tuple[str, ...] = ()) -> FileBuilder:
+        builder = FileBuilder(old, new, readings)
         files.append(builder)
         return builder
 
@@ -444,7 +560,7 @@ def parse_unified(text: str) -> Patch:
         git = GIT_HEADER.match(line)
         if git:
             close_hunk()
-            current = new_file(*_git_paths(git.group(1)))
+            current = new_file(*git_paths(git.group(1)))
             current.from_git = True
             index += 1
             continue
@@ -458,14 +574,12 @@ def parse_unified(text: str) -> Patch:
                 or ops is None
             )
         ):
+            while ops and ops[-1].assumed and PREAMBLE.match(ops[-1].text):
+                ops.pop()
             close_hunk()
-            old, new, readings = _header_names(line[4:], lines[index + 1][4:])
-            if current is not None and current.from_git and not current.hunks:
-                current.old, current.new = old or current.old, new or current.new
-                current.readings = readings
-                current.from_git = False
-            else:
-                current = new_file(old, new, readings)
+            if current is None or not current.from_git or current.hunks:
+                current = new_file(None, None)
+            current.header_lines(line[4:], lines[index + 1][4:])
             index += 2
             continue
         if line == OTHER_FILE or line.startswith((NAMED, MENTIONED)):
@@ -479,7 +593,7 @@ def parse_unified(text: str) -> Patch:
                 current = None
             index += 1
             continue
-        if COMBINED_HUNK.match(line):
+        if COMBINED.match(line):
             raise PatchParseError(
                 "Combined diffs of a merge (@@@ lines) cannot be applied. Send a plain unified diff."
             )
@@ -489,61 +603,21 @@ def parse_unified(text: str) -> Patch:
             else:
                 warnings.append(f"not applied: {line}")
         if ops is None and current is not None and current.from_git:
-            if line.startswith(("old mode ", "new mode ")) or line == "new file mode 100755":
-                if not current.mode_change:
-                    warnings.append(f"the file mode of {current.new or current.old} is not set")
-                current.mode_change = True
-            if line.startswith("new file mode"):
-                current.created = True
-            elif line.startswith("deleted file mode"):
-                current.deleted = True
-            elif line.startswith("rename from "):
-                current.rename = True
-                current.old = _renamed(line[len("rename from "):], current.old)
-            elif line.startswith("rename to "):
-                current.rename = True
-                current.new = _renamed(line[len("rename to "):], current.new)
-            elif line.startswith("copy to "):
-                current.new = _renamed(line[len("copy to "):], current.new)
-                current.problem = (
-                    Reason.UNSUPPORTED,
-                    "file copies cannot be applied; send the copy as a new file with its full content",
-                )
-        match = HUNK_HEADER.match(line)
-        loose = None if match else LOOSE_HUNK.match(line)
-        if match or (loose and line.startswith("@@")):
+            current.git_line(line)
+        if line.startswith("@@"):
             close_hunk()
             if current is None:
                 current = new_file(None, None)
-            if match:
-                old_start = int(match.group(1)) if match.group(1) else None
-                if match.group(1):
-                    old_len = int(match.group(2)) if match.group(2) is not None else 1
-                else:
-                    old_len = None
-                if match.group(3):
-                    new_len = int(match.group(4)) if match.group(4) is not None else 1
-                else:
-                    new_len = None
-                section = match.group(5).strip()
-            else:
-                old_start, old_len, new_len = None, None, None
-                section = re.sub(r"@@+$", "", loose.group(1).strip()).strip() if loose else ""
-            header = (old_start, old_len, new_len, section)
+            header = _Header.of(line)
             ops = []
             index += 1
             continue
-        if ops is not None and header is not None:
-            if line == "-- " and (_counts_met(ops, header[1], header[2]) or _ends_mail(lines, index)):
+        if ops is not None:
+            if line.rstrip() == "--" and (_counts_met(ops, header.old_len, header.new_len) or _ends_mail(lines, index)):
                 close_hunk()  # the signature that ends a mail written by git format-patch
             elif line.startswith("\\"):
-                if ops:
-                    last = ops[-1].kind
-                    if current is not None:
-                        if last in "- ":
-                            current.old_no_newline = True
-                        if last in "+ ":
-                            current.new_no_newline = True
+                if ops and current is not None:
+                    current.no_newline_after(ops[-1].kind)
             elif line.startswith(" "):
                 ops.append(Op(" ", line[1:]))
             elif line.startswith("-"):
@@ -557,7 +631,7 @@ def parse_unified(text: str) -> Patch:
         index += 1
     close_hunk()
 
-    edits = [builder.build() for builder in files if not builder.only_mode_change]
+    edits = [replace(builder.build(), ids=builder.ids) for builder in files]
     if all(edit.problem == NOTHING for edit in edits):
         raise PatchParseError("The diff has file headers but no hunks (@@ lines with changes).")
     return Patch("unified", tuple(edits), tuple(warnings))
@@ -674,16 +748,18 @@ def parse_apply_patch(text: str) -> Patch:
     hunks: list[Hunk] = []
     ops: list[Op] = []
     anchors: list[str] = []
+    header = _Header(closed=False)
     at_eof = False
     added: list[Op] = []
     inside = False
 
     def flush_hunk() -> None:
-        nonlocal ops, anchors, at_eof
+        nonlocal ops, anchors, at_eof, header
         if ops or anchors:
-            hunks.append(Hunk(tuple(ops), anchors=tuple(a for a in anchors if a),
-                              at_eof=at_eof, header=" / ".join(a for a in anchors if a)))
-        ops, anchors, at_eof = [], [], False
+            named = tuple(filter(None, anchors))
+            hunks.append(Hunk(tuple(ops), old_start=header.old_start, anchors=named, at_eof=at_eof,
+                              header=" / ".join(named), growth=header.growth, section=header.closed and bool(named)))
+        ops, anchors, at_eof, header = [], [], False, _Header(closed=False)
 
     def flush_file(closed: bool = True) -> None:
         nonlocal kind, path, new_path, hunks, added
@@ -742,7 +818,8 @@ def parse_apply_patch(text: str) -> Patch:
         if line.startswith("@@"):
             if ops:
                 flush_hunk()
-            anchors.append(line[2:].strip().strip("@").strip())
+            header = _Header.of(line)
+            anchors.append(header.text)
             continue
         if line.startswith((" ", "-", "+")):
             ops.append(Op(line[0], line[1:]))

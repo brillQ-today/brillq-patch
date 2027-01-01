@@ -4,7 +4,10 @@ from __future__ import annotations
 
 import enum
 from dataclasses import dataclass, field
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from .undo import Backup
 
 
 class Status(str, enum.Enum):
@@ -31,6 +34,12 @@ class Reason(str, enum.Enum):
     HUNK_REJECTED = "hunk_rejected"
     NO_CHANGES = "no_changes"
     UNSUPPORTED = "unsupported"
+    UNCERTAIN = "uncertain"
+
+
+# Said of a change that asks for nothing that can be seen: its lines differ at most in what a damaged diff loses.
+NO_DIFFERENCE = ("the lines it removes and the lines it adds read the same; a change of line ends or of a "
+                 "byte order mark needs an undamaged diff")
 
 
 @dataclass(frozen=True)
@@ -52,7 +61,9 @@ class Hunk:
     """A contiguous change: lines to find and the lines that replace them.
 
     ``growth`` is the number of lines the file grows by according to the counts in the
-    header, None when the header has none.
+    header, None when the header has none. ``new_start`` is the line number of the result.
+    ``section`` says that the anchor is a heading after a closed ``@@ @@``, as git writes it: the
+    nearest title or function line above the hunk, and not the line that the change follows.
     """
 
     ops: tuple[Op, ...]
@@ -61,6 +72,8 @@ class Hunk:
     anchors: tuple[str, ...] = ()
     at_eof: bool = False
     growth: int | None = None
+    new_start: int | None = None
+    section: bool = False
 
     @property
     def before(self) -> tuple[str, ...]:
@@ -99,6 +112,11 @@ class FileEdit:
     than one, the most likely first. In both cases exactly one of the files has to
     exist. ``mentioned`` are names in the text above a block that has no name of
     its own: when such a file exists, it may be the one that is meant.
+
+    ``well_formed`` says that every header and count of the diff agrees with its lines, as in a
+    diff that a program has written. Then the lines are kept as they are, line ends included.
+    ``ids`` are the names that git gave to the old and the new content of the file.
+    ``executable`` says that the file is to be, or not to be, a program that can be started.
     """
 
     kind: str
@@ -112,6 +130,9 @@ class FileEdit:
     readings: tuple[str, ...] = ()
     mentioned: tuple[str, ...] = ()
     problem: tuple[Reason, str] | None = None
+    well_formed: bool = False
+    ids: tuple[str, str] | None = None
+    executable: bool | None = None
 
 
 @dataclass(frozen=True)
@@ -122,14 +143,29 @@ class Patch:
     files: tuple[FileEdit, ...]
     warnings: tuple[str, ...] = ()
 
+    @property
+    def well_formed(self) -> bool:
+        """Whether this is a diff without any damage, whose lines are kept as they are."""
+        return all(edit.well_formed for edit in self.files)
+
 
 @dataclass(frozen=True)
 class Options:
     """Tuning knobs. The defaults favour rejecting over guessing.
 
+    ``mode`` is ``"repair"`` or ``"exact"``. In repair mode damage that a patch suffered on its way
+    is undone as long as one place is proven. In exact mode nothing is repaired: the patch has to be
+    well formed, and the file has to contain its lines byte for byte.
+
+    ``min_confidence`` rejects every change that was placed with less confidence, see
+    ``HunkResult.confidence``. With 1.0 only changes that needed no repair are made.
+
     ``trust_indentation`` takes the place where the lines stand exactly as the patch shows them,
     even when the same lines stand elsewhere with other white space.
     """
+
+    mode: str = "repair"
+    min_confidence: float = 0.0
 
     fuzzy: bool = True
     min_similarity: float = 0.9
@@ -144,6 +180,12 @@ class Options:
     detect_already_applied: bool = True
     allow_git_dir: bool = False
 
+    def __post_init__(self) -> None:
+        if self.mode not in ("repair", "exact"):
+            raise ValueError(f'the mode is "repair" or "exact", not {self.mode!r}')
+        if not 0 <= self.min_confidence <= 1:
+            raise ValueError(f"min_confidence is a number from 0 to 1, not {self.min_confidence!r}")
+
 
 @dataclass
 class Closest:
@@ -156,6 +198,13 @@ class Closest:
 
 @dataclass
 class HunkResult:
+    """What became of one change.
+
+    ``confidence`` says how well the file confirms the place of an applied change: 1.0 when its
+    lines stand there exactly as shown, less when something had to be repaired. ``repairs`` names
+    what that was.
+    """
+
     index: int
     status: Status
     header: str = ""
@@ -166,6 +215,8 @@ class HunkResult:
     message: str = ""
     candidates: tuple[int, ...] = ()
     closest: Closest | None = None
+    confidence: float | None = None
+    repairs: tuple[str, ...] = ()
 
     def to_dict(self) -> dict[str, Any]:
         data: dict[str, Any] = {
@@ -179,6 +230,10 @@ class HunkResult:
             data["line"] = self.line
         if self.claimed_line is not None:
             data["claimed_line"] = self.claimed_line
+        if self.confidence is not None:
+            data["confidence"] = self.confidence
+        if self.repairs:
+            data["repairs"] = list(self.repairs)
         if self.reason:
             data["reason"] = self.reason.value
         if self.message:
@@ -217,6 +272,13 @@ class FileResult:
     def changed(self) -> bool:
         return self.status is Status.APPLIED
 
+    @property
+    def confidence(self) -> float | None:
+        """The confidence of the least certain change, None when the file is not changed."""
+        if not self.changed:
+            return None
+        return min((hunk.confidence for hunk in self.hunks if hunk.confidence is not None), default=1.0)
+
     def feedback(self) -> str:
         """Plain-text explanation of this file alone, meant to be sent back to the model."""
         from .feedback import render_file
@@ -232,6 +294,8 @@ class FileResult:
         }
         if self.new_path:
             data["new_path"] = self.new_path
+        if self.confidence is not None:
+            data["confidence"] = self.confidence
         if self.reason:
             data["reason"] = self.reason.value
         if self.message:
@@ -243,11 +307,14 @@ class FileResult:
 
 @dataclass
 class PatchResult:
+    """What became of a patch. ``backup`` is the way back once its files are written."""
+
     format: str
     files: list[FileResult] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
     written: bool = False
     dry_run: bool = False
+    backup: Backup | None = None
 
     @property
     def ok(self) -> bool:
@@ -256,6 +323,22 @@ class PatchResult:
     @property
     def changed(self) -> bool:
         return any(item.changed for item in self.files)
+
+    @property
+    def confidence(self) -> float | None:
+        """The confidence of the least certain change, None when no file is changed."""
+        return min((item.confidence for item in self.files if item.confidence is not None), default=None)
+
+    def undo(self) -> tuple[str, ...]:
+        """Put every file back as it was before the patch, or none of them, and return their names.
+
+        Raises ``UndoError`` when nothing was written or when a file has been changed since.
+        """
+        from .undo import UndoError
+
+        if self.backup is None:
+            raise UndoError("the patch wrote nothing, so there is nothing to take back")
+        return self.backup.restore()
 
     def feedback(self) -> str:
         """Plain-text explanation meant to be sent back to the model."""
@@ -269,6 +352,7 @@ class PatchResult:
             "format": self.format,
             "written": self.written,
             "dry_run": self.dry_run,
+            "confidence": self.confidence,
             "files": [item.to_dict() for item in self.files],
             "warnings": list(self.warnings),
         }

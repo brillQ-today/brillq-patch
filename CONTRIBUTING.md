@@ -31,7 +31,7 @@ python -m pip install -e . --group dev
 ## Check your change
 
 ```bash
-python -m pytest                             # about 5 seconds
+python -m pytest                             # about 15 seconds
 ruff check .                                 # style
 mypy --strict src                            # types
 ```
@@ -57,13 +57,17 @@ GitHub runs the same checks for every pull request, on Linux with Python 3.10 to
 | | |
 |---|---|
 | [`apply.py`](src/brillq_patch/apply.py) | Applying parsed edits to text or to a directory |
+| [`characters.py`](src/brillq_patch/characters.py) | Which characters of a patch are meant, and which ones were altered on its way |
 | [`cli.py`](src/brillq_patch/cli.py) | Command line interface |
 | [`feedback.py`](src/brillq_patch/feedback.py) | Plain-language explanation of a patch result, written to be sent back to a model |
 | [`fsutil.py`](src/brillq_patch/fsutil.py) | File system helpers: path safety, text decoding and atomic writes |
+| [`hunks.py`](src/brillq_patch/hunks.py) | Where each change of a patch goes in a text, and what it does there |
 | [`match.py`](src/brillq_patch/match.py) | Locating a hunk in a file |
 | [`model.py`](src/brillq_patch/model.py) | Data model shared by the parser, the matcher and the applier |
 | [`normalize.py`](src/brillq_patch/normalize.py) | Line normalizers used by the matching cascade |
 | [`parse.py`](src/brillq_patch/parse.py) | Tolerant parsers for the three edit formats models produce |
+| [`strict.py`](src/brillq_patch/strict.py) | The strict reading of a diff that a program has written |
+| [`undo.py`](src/brillq_patch/undo.py) | Taking a patch back, also one that was cut off half-way |
 | [`visual.py`](src/brillq_patch/visual.py) | The picture and the report of a patch: where the model said each change goes, and where it really belongs |
 | [`bench/`](bench) | the measurements behind the figures in the README |
 | [`validation/`](validation) | measurements on data made by others |

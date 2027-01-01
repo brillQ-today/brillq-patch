@@ -62,3 +62,19 @@ def test_a_patch_outside_the_folder_never_puts_that_file_into_the_report(tmp_pat
     (tmp_path / "c.diff").write_text("--- a/../secret.txt\n+++ b/../secret.txt\n@@ -1 +1 @@\n-a\n+b\n", encoding="utf-8")
     assert main(["check", str(tmp_path / "c.diff"), "--root", str(tmp_path / "in"), "--report", str(tmp_path / "r.html")]) == 1
     assert "the-secret" not in (tmp_path / "r.html").read_text(encoding="utf-8")
+
+
+def test_repairs_show_their_confidence_and_nothing_is_cut():
+    picture, html = one(SOURCE, MODEL_OUTPUT)
+    assert "model said 41, it is 6<" in picture and picture.count("confidence 0.98<") == 2
+    assert "Confidence</th>" in html and "<td>line number, typographic characters</td>" in html
+    exact = SOURCE.replace("0.23", "0.19")
+    picture, _ = one(SOURCE, "--- a/pricing.py\n+++ b/pricing.py\n@@ -3 +3 @@\n-VAT_RATE = 0.23\n+VAT_RATE = 0.19\n")
+    assert "confidence" not in picture
+    picture, _ = one(exact, "--- a/pricing.py\n+++ b/pricing.py\n@@ -3 +3 @@\n-VAT_RATE = 0.23\n+VAT_RATE = 0.19\n")
+    assert "was already there" in picture
+
+
+def test_a_change_that_was_not_found_leads_to_no_line():
+    picture, _ = one(SOURCE, "@@\n-nothing like it\n+anything\n")
+    assert "not found" in picture and "nothing is written" in picture

@@ -1,5 +1,6 @@
 """The documents of the repository: one version everywhere, and links that lead somewhere."""
 
+import json
 import re
 import runpy
 from html import unescape
@@ -45,3 +46,23 @@ def test_the_measured_figures_are_shown_as_they_are():
     assert f"{picture['VERDICT']} {picture['describe']()}" in section
     percentages = re.compile(r"\d+(?:\.\d+)?%")
     assert set(percentages.findall(section)) <= set(percentages.findall(picture["describe"]() + read("validation/README.md")))
+
+
+@pytest.mark.skipif(not (ROOT / "bench" / "results.json").is_file(), reason="the source archive has no results")
+def test_the_figures_of_the_benchmarks_are_shown_as_they_are():
+    bench, intact = (runpy.run_path(str(ROOT / "bench" / name)) for name in ("run_bench.py", "intact.py"))
+    results, undamaged = json.loads(read("bench/results.json")), json.loads(read("bench/intact_results.json"))
+    readme, tables = read("README.md"), bench["describe"](results)
+    assert tables == read("bench/results.md")
+    for table in (*tables.strip().split("\n\n"), intact["describe"](undamaged)):
+        assert table in readme
+    total = {tool: bench["add_up"]([row[tool] for row in results["results"].values()]) for tool in results["versions"]}
+    cases = {sum(counts.values()) for counts in total.values()}
+    right = {tool: f"{counts['correct'] / max(cases):.1%}" for tool, counts in total.items()}
+    wrong = {tool: f"{counts['wrong']:,}" for tool, counts in total.items()}
+    assert cases == {15750} and wrong["brillQ Patch"] == "1"
+    assert f"15,750 damaged patches: {right['brillQ Patch']} right, 1 file changed in the wrong way." in read("src/brillq_patch/demo.py")
+    assert f"same patches: {right['git apply']} right, {wrong['git apply']} files changed" in read("src/brillq_patch/demo.py")
+    assert f"damaged patches: {right['brillQ Patch']} right · 1 of 15,750 wrong" in readme
+    line = re.search(r"^\| 15,750 patches damaged on purpose come out right \|(.+)\|$", readme, re.M)[1].replace("**", "")
+    assert [cell.strip() for cell in line.split("|")] == [right[tool] for tool in ("git apply", "GNU patch", "mpatch", "purepatch", "brillQ Patch")]

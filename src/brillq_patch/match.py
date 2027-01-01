@@ -58,18 +58,26 @@ class FileIndex:
     _keyed: dict[str, list[str]] = field(default_factory=dict)
     _positions: dict[str, dict[str, list[int]]] = field(default_factory=dict)
     _words: set[str] | None = None
+    _characters: set[str] | None = None
 
-    @property
-    def ending(self) -> str:
-        """What an added line needs to end like most lines of a file with mixed line endings."""
-        marked = sum(line.endswith("\r") for line in self.lines)
-        return "\r" if marked and marked * 2 >= len(self.lines) else ""
+    def ending(self, start: int, removed: int, number: int) -> str:
+        """What added line ``number`` at ``start`` needs at its end to be like the line that it replaces,
+        or else like the line above it. Only a file with both kinds of line ends makes a difference."""
+        near = start + min(number, removed - 1) if removed else max(start - 1, 0)
+        return "\r" if self.lines and self.lines[near].endswith("\r") else ""
 
     @property
     def words(self) -> set[str]:
         if self._words is None:
             self._words = {word for line in self.lines for word in WORD.findall(line)}
         return self._words
+
+    @property
+    def characters(self) -> set[str]:
+        """Every character that occurs in the file."""
+        if self._characters is None:
+            self._characters = set().union(*self.lines)
+        return self._characters
 
     def keyed(self, name: str, key: Callable[[str], str]) -> list[str]:
         if name not in self._keyed:
@@ -265,12 +273,22 @@ def anchor_blocks(index: FileIndex, anchors: tuple[str, ...]) -> list[tuple[int,
     return blocks if named else []
 
 
-def _under_anchor(start: int, size: int, blocks: list[tuple[int, int]]) -> bool:
-    """Whether a place repeats the anchor line, lies in its block or follows a plain anchor line."""
-    return any(
-        start <= line < start + size or (line < start and (start < end or end == line + 1))
-        for line, end in blocks
-    )
+def _anchored(index: FileIndex, hunk: Hunk, size: int, found: list[int]) -> tuple[bool, list[int]]:
+    """Whether the file has the anchor of the hunk, and the places in ``found`` that it speaks for.
+
+    Such a place repeats the anchor line, lies in its block or in the blank lines after it, or follows
+    a plain line that opens no block. Below a heading of git the hunk may also begin with the line that
+    ends the block, because git names the nearest heading above its first line.
+    """
+    blocks = []
+    for line, end in anchor_blocks(index, hunk.anchors):
+        last = end
+        while last < len(index.lines) and not index.lines[last].strip():
+            last += 1
+        blocks.append((line, len(index.lines) if end == line + 1 else last + hunk.section))
+    inside = [pos for pos in found
+              if any(pos <= line < pos + size or line < pos < end for line, end in blocks)]
+    return bool(blocks), inside
 
 
 def _by_line_number(candidates: list[int], hunk: Hunk, options: Options) -> tuple[int | None, str]:
@@ -297,10 +315,9 @@ def choose(
     found: list[int], hunk: Hunk, index: FileIndex, size: int, options: Options, similar: bool = False
 ) -> tuple[int, str] | Miss:
     """The one place meant among ``found``, with what decided it, or the reason why none is."""
-    blocks = anchor_blocks(index, hunk.anchors)
-    inside = [pos for pos in found if _under_anchor(pos, size, blocks)]
+    anchored, inside = _anchored(index, hunk, size, found)
     places = tuple(pos + 1 for pos in found)
-    if blocks and not inside and hunk.old_start is None:
+    if anchored and not inside and hunk.old_start is None:
         # Without line numbers the anchor is the patch's own word for where the change goes.
         return Miss("not_found", places, f"the lines to replace occur only outside {hunk.anchors[-1]!r}")
     if not any(line.strip() for line in hunk.before) and size < len(index.lines):
@@ -344,8 +361,7 @@ def _choose_between_depths(
     else:
         expected = hunk.old_start - 1
         away = min(abs(pos - expected) for pos in others)
-        blocks = anchor_blocks(index, hunk.anchors)
-        named = [pos for pos in places if _under_anchor(pos, size, blocks)]
+        named = _anchored(index, hunk, size, places)[1]
         heading_agrees = len(named) == 1 and named[0] in shown
         here = choose(shown, hunk, index, size, options)
         nearness = (0, options.hint_tolerance, options.hint_radius)
@@ -371,7 +387,7 @@ def _choose_blank(
     if hunk.old_start is not None:
         if options.trust_line_numbers and hunk.old_start - 1 in found:
             return hunk.old_start - 1, "line_number"
-    elif len(inside) == 1:
+    elif len(inside) == 1 and not hunk.section:
         return inside[0], "anchor"
     elif hunk.at_eof and found[-1] + size == len(index.lines):
         return found[-1], "end_of_file"
@@ -407,8 +423,7 @@ def locate(index: FileIndex, hunk: Hunk, options: Options) -> Match | Miss:
 
 def _locate_insertion(index: FileIndex, hunk: Hunk, options: Options) -> Match | Miss:
     lines = index.lines
-    if hunk.anchors and hunk.old_start is None:
-        # With line numbers the text after @@ only names the enclosing function.
+    if hunk.anchors and not hunk.section and hunk.old_start is None:
         blocks = anchor_blocks(index, hunk.anchors)
         if len(blocks) == 1:
             return Match(blocks[0][0] + 1, 0, "anchor")
@@ -503,7 +518,7 @@ def closest(index: FileIndex, hunk: Hunk, limit: int = 3) -> Closest | None:
     for k in range(size):
         actual = index.lines[start + k]
         if indent(actual) != wanted[k]:
-            differences.append((before[k], actual))
+            differences.append((exact(before[k]), exact(actual)))
         if len(differences) >= limit:
             break
     return Closest(start + 1, score, differences)

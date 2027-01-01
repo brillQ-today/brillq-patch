@@ -1,4 +1,4 @@
-"""Compare brillQ Patch with git apply and GNU patch on damaged patches.
+"""Compare brillQ Patch with other tools on damaged patches.
 
 Each case takes a real Python source file, makes a small random edit, writes
 the correct unified diff and then damages it the way models typically do.
@@ -14,14 +14,22 @@ seed, so one row of the table can be repeated by itself:
     python bench/run_bench.py                                                all kinds of damage, five seeds
     python bench/run_bench.py --kinds indent_shift --seeds 7 --out /tmp      one kind and one seed, results elsewhere
 
+git apply and GNU patch take part as programs of the system, mpatch and purepatch when they are installed:
+
+    pip install mpatch purepatch
+
 The files are those of the installed Python, so another build gives slightly different counts. At the end the
-script names every case in which brillQ Patch changed a file in a wrong way.
+script names every case in which brillQ Patch changed a file in a wrong way, and counts how often its changes
+were right at each level of confidence.
 """
 
 from __future__ import annotations
 
 import argparse
+import contextlib
 import difflib
+import importlib.metadata
+import importlib.util
 import json
 import multiprocessing
 import os
@@ -36,13 +44,14 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
-from brillq_patch import apply_to_dir
+from brillq_patch import __version__, apply_to_dir
 
 QUOTES = str.maketrans({"'": "\u2019", '"': "\u201d"})
 SEEDS = [4242, 1, 2, 3, 4]
-OURS = "brillq-patch"
-TOOLS = [OURS, "git apply", "GNU patch"]
+OURS = "brillQ Patch"
+TOOLS = [OURS, *(name for name in ("mpatch", "purepatch") if importlib.util.find_spec(name)), "git apply", "GNU patch"]
 OUTCOMES = ("correct", "rejected", "wrong")
+LEVELS = {"1.00": 1.0, "0.98 and 0.99": 0.98, "0.95 to 0.97": 0.95, "0.90 to 0.94": 0.9, "below 0.90": 0.0}
 
 
 def source_files() -> list[str]:
@@ -223,22 +232,55 @@ def corrupt(rng: random.Random, kind: str, diff: str, old: list[str], new: list[
     raise ValueError(kind)
 
 
-KINDS = [
-    "none", "wrong_line_numbers", "no_counts", "wrong_counts", "fenced_prose",
-    "missing_headers", "missing_context_space", "trailing_whitespace", "smart_quotes",
-    "indent_shift", "context_typo", "stale_file", "duplicate_block",
-    "duplicate_wrong_lines", "similar_block_typo", "crlf_patch", "short_counts", "smart_quotes_all",
-    "indent_shift_wrong_lines", "indent_shift_no_counts", "indent_shift_twin",
-]
+KINDS = {
+    "none": "none",
+    "wrong_line_numbers": "wrong line numbers",
+    "no_counts": "no numbers in @@ lines",
+    "wrong_counts": "wrong counts",
+    "fenced_prose": "Markdown fence and prose",
+    "missing_headers": "missing file headers",
+    "missing_context_space": "context lines without leading space",
+    "trailing_whitespace": "trailing whitespace",
+    "smart_quotes": "typographic quotes in context lines",
+    "smart_quotes_all": "typographic quotes in every line, added lines too",
+    "indent_shift": "indentation shifted",
+    "indent_shift_wrong_lines": "indentation shifted and wrong line numbers",
+    "indent_shift_no_counts": "indentation shifted, no numbers in @@ lines",
+    "indent_shift_twin": "indentation shifted, and the shifted lines stand elsewhere",
+    "context_typo": "typo in a context line",
+    "stale_file": "file changed since the diff",
+    "duplicate_block": "duplicated block",
+    "duplicate_wrong_lines": "duplicated block and wrong line numbers",
+    "similar_block_typo": "similar block and a typo",
+    "crlf_patch": "CRLF patch for an LF file",
+    "short_counts": "no trailing context and counts one line short",
+}
 
 
-def run_tool(tool: str, workdir: Path, patch: str, start: str) -> str:
+def in_memory(tool: str, patch: str, start: str) -> str:
+    """The two other libraries, called the way their documentation shows for one text; a refusal is an exception."""
+    with contextlib.suppress(Exception):
+        if tool == "mpatch":
+            import mpatch
+
+            return mpatch.patch_content(patch, original=start)
+        import purepatch
+
+        return purepatch.apply(patch, start)
+    return start
+
+
+def run_tool(tool: str, workdir: Path, patch: str, start: str) -> tuple[str, float | None]:
+    """The file as the tool leaves it, and how certain brillQ Patch was of its change."""
+    if tool in ("mpatch", "purepatch"):
+        return in_memory(tool, patch, start), None
+    sure = None
     target = workdir / "f.py"
     target.write_text(start, encoding="utf-8")
     patch_file = workdir.parent / f"{workdir.name}.diff"
     patch_file.write_text(patch, encoding="utf-8", newline="")
-    if tool == "brillq-patch":
-        apply_to_dir(workdir, patch, default_path="f.py")
+    if tool == OURS:
+        sure = apply_to_dir(workdir, patch, default_path="f.py").confidence
     elif tool == "git apply":
         subprocess.run(["git", "apply", "--recount", "--ignore-whitespace", str(patch_file)],
                        cwd=workdir, capture_output=True, timeout=30)
@@ -253,15 +295,17 @@ def run_tool(tool: str, workdir: Path, patch: str, start: str) -> str:
                 shutil.rmtree(leftover)
             else:
                 leftover.unlink()
-    return target.read_text(encoding="utf-8") if target.exists() else ""
+    return target.read_text(encoding="utf-8") if target.exists() else "", sure
 
 
-def measure(job: tuple[int, str, int]) -> tuple[dict[str, dict[str, int]], list[str]]:
-    """One kind of damage with one seed: the outcomes of every tool, and where brillQ Patch did damage."""
+def measure(job: tuple[int, str, int]) -> tuple[dict[str, dict[str, int]], list[str], dict[str, dict[str, int]]]:
+    """One kind of damage with one seed: the outcomes of every tool, where brillQ Patch did damage, and how
+    often its changes were right at each level of confidence."""
     seed, kind, cases = job
     rng = random.Random(f"{seed} {kind}")
     sources = source_files()
     tally = {tool: dict.fromkeys(OUTCOMES, 0) for tool in TOOLS}
+    levels = {level: dict.fromkeys(OUTCOMES, 0) for level in LEVELS}
     damaged = []
     with tempfile.TemporaryDirectory() as tmp:
         dirs = {tool: Path(tmp) / f"w{i}" for i, tool in enumerate(TOOLS)}
@@ -286,13 +330,15 @@ def measure(job: tuple[int, str, int]) -> tuple[dict[str, dict[str, int]], list[
             start_text, expected_text = "".join(start), "".join(expected)
             made += 1
             for tool in TOOLS:
-                result = run_tool(tool, dirs[tool], patch, start_text)
+                result, sure = run_tool(tool, dirs[tool], patch, start_text)
                 outcome = ("correct" if result == expected_text else
                            "rejected" if result == start_text else "wrong")
                 tally[tool][outcome] += 1
+                if sure is not None and outcome != "rejected":
+                    levels[next(level for level, least in LEVELS.items() if sure >= least)][outcome] += 1
                 if tool == OURS and outcome == "wrong":
                     damaged.append(f"seed {seed}, {kind}, case {made}: line {at + 1} of {file_name(text)}")
-    return tally, damaged
+    return tally, damaged, levels
 
 
 def file_name(text: str) -> str:
@@ -304,24 +350,46 @@ def add_up(tallies: list[dict[str, int]]) -> dict[str, int]:
     return {outcome: sum(tally[outcome] for tally in tallies) for outcome in OUTCOMES}
 
 
-def table(first: str, rows: dict[str, dict[str, dict[str, int]]]) -> str:
-    def cells(row: dict[str, dict[str, int]], mark: str = "") -> str:
-        return " | ".join(mark + " / ".join(f"{row[tool][outcome]:,}" for outcome in OUTCOMES) + mark
-                          for tool in TOOLS)
+def versions() -> dict[str, str]:
+    """The version of every tool that takes part."""
+    found = {OURS: __version__}
+    for tool in TOOLS[1:]:
+        if tool in ("mpatch", "purepatch"):
+            found[tool] = importlib.metadata.version(tool)
+        elif shutil.which("patch" if tool == "GNU patch" else "git"):
+            command = ["patch", "--version"] if tool == "GNU patch" else ["git", "--version"]
+            found[tool] = subprocess.run(command, capture_output=True, text=True).stdout.splitlines()[0].split()[-1]
+    return found
 
-    total = {tool: add_up([row[tool] for row in rows.values()]) for tool in TOOLS}
+
+def table(first: str, rows: dict[str, dict[str, dict[str, int]]]) -> str:
+    """A row for each kind of damage or each seed: right / refused / wrong, the wrong ones in bold."""
+    tools = list(next(iter(rows.values())))
+
+    def cells(row: dict[str, dict[str, int]]) -> str:
+        return " | ".join(" / ".join(f"**{row[tool][outcome]:,}**" if outcome == "wrong" and row[tool][outcome] else
+                                     f"{row[tool][outcome]:,}" for outcome in OUTCOMES) for tool in tools)
+
+    total = {tool: add_up([row[tool] for row in rows.values()]) for tool in tools}
     return "\n".join([
-        f"| {first} | " + " | ".join(TOOLS) + " |", "|---|" + "---|" * len(TOOLS),
-        *(f"| {name.replace('_', ' ')} | {cells(row)} |" for name, row in rows.items()),
-        f"| **all** | {cells(total, '**')} |",
+        f"| {first} | " + " | ".join(tools) + " |", "|---|" + "---|" * len(tools),
+        *(f"| {KINDS.get(name, name)} | {cells(row)} |" for name, row in rows.items()),
+        f"| **all** | {cells(total)} |",
     ])
+
+
+def describe(results: dict) -> str:
+    """The results as tables. The README shows them as they are."""
+    sure = "\n".join(["| Confidence | right | wrong |", "|---|---|---|", *(
+        f"| {level} | {row['correct']:,} | {row['wrong']:,} |" for level, row in results["by_confidence"].items())])
+    return f"{table('Damage', results['results'])}\n\n{table('Random seed', results['by_seed'])}\n\n{sure}\n"
 
 
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--cases", type=int, default=150, help="cases for every kind of damage and seed")
     parser.add_argument("--seeds", type=int, nargs="+", default=SEEDS)
-    parser.add_argument("--kinds", nargs="+", choices=KINDS, default=KINDS, metavar="KIND",
+    parser.add_argument("--kinds", nargs="+", choices=KINDS, default=list(KINDS), metavar="KIND",
                         help=f"any of: {', '.join(KINDS)}")
     parser.add_argument("--jobs", type=int, default=os.cpu_count() or 1, help="processes to use")
     parser.add_argument("--out", default=str(Path(__file__).resolve().parent), help="folder for the results")
@@ -333,13 +401,14 @@ def main() -> int:
                       for tool in TOOLS} for kind in args.kinds}
     by_seed = {str(seed): {tool: add_up([done[seed, kind, args.cases][0][tool] for kind in args.kinds])
                            for tool in TOOLS} for seed in args.seeds}
-    damaged = [case for _, cases in done.values() for case in cases]
+    damaged = [case for _, cases, _ in done.values() for case in cases]
+    levels = {level: add_up([found[level] for _, _, found in done.values()]) for level in LEVELS}
     out = Path(args.out)
-    (out / "results.json").write_text(json.dumps(
-        {"cases_per_kind_and_seed": args.cases, "seeds": args.seeds, "python": sys.version.split()[0],
-         "results": by_kind, "by_seed": by_seed, "wrong_with_brillq_patch": damaged}, indent=2) + "\n",
-        encoding="utf-8")
-    text = f"{table('Damage', by_kind)}\n\n{table('Seed', by_seed)}\n"
+    results = {"cases_per_kind_and_seed": args.cases, "seeds": args.seeds, "python": sys.version.split()[0],
+               "versions": versions(), "results": by_kind, "by_seed": by_seed, "by_confidence": levels,
+               "wrong_with_brillq_patch": damaged}
+    (out / "results.json").write_text(json.dumps(results, indent=2) + "\n", encoding="utf-8")
+    text = describe(results)
     (out / "results.md").write_text(text, encoding="utf-8")
     print(text)
     print("\n".join(["Changed in a wrong way by brillQ Patch:", *damaged] if damaged else

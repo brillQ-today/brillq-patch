@@ -50,6 +50,7 @@ READ = RESULTS["held-out patches read by hand"]["misquotes the file"]
 
 
 EXACT, OTHER = (QUOTED["brillQ Patch"][key] for key in ("right", "right, other white space"))
+NEXT, NEXT_OTHER = (QUOTED["mpatch"][key] for key in ("right", "right, other white space"))
 
 
 def _right(tool: str) -> tuple[float, float, float]:
@@ -57,21 +58,23 @@ def _right(tool: str) -> tuple[float, float, float]:
     return share(QUOTED[tool]["right"], QUOTED["patches"])
 
 
-def _astray(tool: str) -> tuple[float, float, float]:
-    return share(READ[tool].get("wrong place", 0) + READ[tool].get("part left out", 0), READ[tool]["read"])
+def _astray(tool: str) -> Bar:
+    """The patches that were applied and read, but did not come out as they ask."""
+    read = READ[tool]["read"]
+    bad = sum(READ[tool].get(verdict, 0) for verdict in ("wrong place", "wrong depth", "part left out", "more than asked"))
+    return Bar(f"{tool}, {read} read", *share(bad, read), own=tool == "brillQ Patch")
 
 
 GROUPS = [
     Group("Files as the patch asks", f"{QUOTED['patches']} patches that quote the file in one place", [
         Bar(f"brillQ Patch, exactly ({EXACT})", *_right("brillQ Patch")),
         Bar(f"with other indentation ({OTHER})", *share(OTHER, QUOTED["patches"])),
-        Bar("GNU patch", *_right("GNU patch"), own=False),
-        Bar("git apply", *_right("git apply"), own=False),
+        Bar(f"mpatch, exactly ({NEXT})", *_right("mpatch"), own=False),
+        Bar(f"with other white space ({NEXT_OTHER})", *share(NEXT_OTHER, QUOTED["patches"]), own=False),
+        *(Bar(tool, *_right(tool), own=False) for tool in ("GNU patch", "purepatch", "git apply")),
     ]),
-    Group("Applied, but not as asked", "patches that misquote the file, read by hand", [
-        Bar(f"brillQ Patch, {READ['brillQ Patch']['read']} read", *_astray("brillQ Patch")),
-        Bar(f"GNU patch, {READ['GNU patch']['read']} read", *_astray("GNU patch"), own=False),
-    ]),
+    Group("Applied, but not as asked", "patches that misquote the file, read by hand",
+          [_astray(tool) for tool in ("brillQ Patch", "purepatch", "mpatch", "GNU patch")]),
 ]
 MARKED = f"{EXACT} of {QUOTED['patches']} patches"
 VERDICT = f"{MARKED} come out exactly as they ask, the other {OTHER} with the indentation of the lines around them."

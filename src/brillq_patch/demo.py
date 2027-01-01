@@ -7,6 +7,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+import textwrap
 from pathlib import Path
 
 from . import __version__
@@ -26,7 +27,7 @@ from ._console import (
     welcome,
 )
 from .apply import apply_to_text
-from .feedback import _file_lines
+from .feedback import REPAIRS, _file_lines
 from .model import PatchResult
 
 NAME = "brillQ Patch"
@@ -35,6 +36,7 @@ COMMANDS = [
     ("brillq-patch demo", "a short tour on built-in sample data, no setup needed"),
     ("brillq-patch check change.diff --root .", "report only, writes nothing"),
     ("brillq-patch apply change.diff --root .", "all changes or none"),
+    ("brillq-patch undo back.json", "takes back what apply --backup back.json did"),
     ("brillq-patch --help", "every command and option"),
 ]
 SOURCE = '''"""Price calculation for orders."""
@@ -137,6 +139,9 @@ def run(report: str | None = None) -> int:
     restored = sum("plain characters restored" in h.message for h in result.hunks)
     ok(f"{'brillq-patch':<13} {applied} changes applied where they belong" +
        (", curled quotes restored in the new lines" if restored else ""))
+    repaired = dict.fromkeys(REPAIRS[name] for h in result.hunks for name in h.repairs)
+    for line in textwrap.wrap(f"confidence {result.confidence or 0:.2f}, repaired: {', '.join(repaired)}", 62):
+        say(paint(f"{'':<18}{line}", "dim"))
     say()
     for line in difflib.unified_diff(SOURCE.splitlines(), intended.splitlines(), lineterm="", n=0):
         if line.startswith(("---", "+++", "@@")):
@@ -151,8 +156,8 @@ def run(report: str | None = None) -> int:
     refused = apply_to_text(SOURCE, AMBIGUOUS, path="pricing.py")
     quote("\n".join(_file_lines(refused)).replace("(no file name)", "pricing.py"), "yellow")
 
-    verdict("2,700 damaged patches: 99.2% applied, 1 file changed in the wrong way.")
-    say("git apply on the same patches: 53.4% applied, 95 files changed in the wrong way.")
+    verdict("15,750 damaged patches: 98.6% right, 1 file changed in the wrong way.")
+    say("git apply on the same patches: 49.3% right, 1,542 files changed in the wrong way.")
     say(paint("Measured with bench/run_bench.py in the repository; the table is in the README.", "dim"))
     if report:
         from . import visual

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from .model import FileResult, HunkResult, PatchResult, Reason, Status
+from .model import NO_DIFFERENCE, FileResult, HunkResult, PatchResult, Reason, Status
 
 FIX = {
     Reason.NOT_FOUND: (
@@ -28,6 +28,19 @@ FIX = {
     Reason.DECODE_ERROR: "Only UTF-8 text files can be patched.",
     Reason.CONTENT_MISMATCH: "Read the file again before deleting it.",
     Reason.NO_CHANGES: "Send the change again; it may have been cut off.",
+    Reason.UNCERTAIN: (
+        "Copy the lines to replace exactly from the current file, white space included, and send this change again."
+    ),
+}
+REPAIRS = {
+    "line_number": "line number",
+    "line_ends": "line ends",
+    "trailing_whitespace": "white space at the end of lines",
+    "characters": "typographic characters",
+    "indentation": "indentation",
+    "words": "words in unchanged lines",
+    "prefix": "missing spaces before unchanged lines",
+    "extra_lines": "lines that are no part of the change",
 }
 
 
@@ -52,19 +65,27 @@ def _hunk_lines(item: HunkResult, total: int) -> list[str]:
     return lines
 
 
+def _remark(item: HunkResult) -> str:
+    """What was repaired to place a change and how certain that is, and what else there is to know."""
+    repaired = ", ".join(REPAIRS[name] for name in item.repairs)
+    sure = f"fits at line {item.line} with confidence {item.confidence:.2f} (repaired: {repaired})" if repaired else ""
+    return "; ".join(filter(None, [sure, item.message]))
+
+
 def _file_lines(item: FileResult, written: bool = True, nameless: str = "(no file name)") -> list[str]:
     name = item.path or nameless
     if item.new_path:
         name += f" -> {item.new_path}"
+    notes = [f"  change {h.index} of {len(item.hunks)}: {note}." for h in item.hunks
+             if (h.status is Status.APPLIED or h.message == NO_DIFFERENCE) and (note := _remark(h))]
     if item.status is Status.APPLIED:
         applied = sum(1 for h in item.hunks if h.status is Status.APPLIED)
         extra = f", {applied} change(s)" if item.hunks else ""
         verb = "applied" if written else "fits, not written"
-        notes = [f"  change {h.index} of {len(item.hunks)}: {h.message}." for h in item.hunks
-                 if h.status is Status.APPLIED and h.message]
-        return [f"{name}: {verb} ({item.kind}{extra}).", *notes]
+        about = [f"  {item.message[0].upper()}{item.message[1:]}."] if item.message else []
+        return [f"{name}: {verb} ({item.kind}{extra}).", *about, *notes]
     if item.status is Status.ALREADY_APPLIED:
-        return [f"{name}: already up to date, nothing to do."]
+        return [f"{name}: already up to date, nothing to do.", *notes]
     lines = [f"{name}: rejected."]
     failed = [h for h in item.hunks if h.status is Status.REJECTED]
     if failed:

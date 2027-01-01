@@ -213,10 +213,12 @@ def test_typographic_characters_the_file_uses_are_kept():
     assert "\u2014" in untouched.text          # no damage seen in the context, so nothing is changed
 
 
-def test_curled_quotes_follow_the_file_when_the_patch_gives_no_evidence():
+def test_the_language_of_the_file_proves_that_quotes_were_curled():
     text = 'import os\n\n\ndef home():\n    return os.getcwd()\n\n\nNAME = "x"\n'
     patch = "@@\n def home():\n+    log(\u201chome\u201d)\n     return os.getcwd()\n"
-    assert '    log("home")\n' in apply_to_text(text, patch).text
+    assert '    log("home")\n' in apply_to_text(text, patch, path="app.py").text
+    kept = apply_to_text(text, patch)  # no name, so the language is not known and nothing proves the damage
+    assert "    log(\u201chome\u201d)\n" in kept.text and "they are written as sent" in kept.hunks[0].message
 
 
 def test_typographic_change_that_is_the_point_is_kept():

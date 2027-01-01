@@ -195,9 +195,8 @@ def test_file_modes_and_foreign_binary_lines_are_reported():
         "diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1 +1 @@\n-1\n+2\n"
     )
     patch = parse_patch(text)
-    assert [edit.path for edit in patch.files] == ["x"]
-    assert patch.warnings == (
-        "not applied: Binary files a/i.png and b/i.png differ", "the file mode of run me is not set")
+    assert [(edit.path, edit.executable) for edit in patch.files] == [("run me", True), ("x", None)]
+    assert patch.warnings == ("not applied: Binary files a/i.png and b/i.png differ",)
 
 
 def test_rename_with_spaces_in_the_names():
@@ -249,3 +248,33 @@ def test_file_name_is_inherited_only_when_the_text_names_no_other():
     assert [(e.path, len(e.hunks)) for e in plain.files] == [("src/a.py", 2)]
     other = parse_patch(first + search_replace("c\n", "d\n", "And the same in src/b.py, which needs it too:\n"))
     assert [e.path for e in other.files] == ["src/a.py", None]
+
+
+def test_only_the_time_of_a_file_that_does_not_exist_makes_or_deletes_one():
+    diff = "--- old/a.py\t{}\n+++ new/a.py\t{}\n@@ @@\n"
+    never, once, wrong = "1970-01-01 00:00:00.000000000 +0000", "2026-01-01 10:00:00.000000000 +0100", "2026-31-31 10:00:00 +0000"
+    kinds = {(once, once): "update", (wrong, once): "update", (never, once): "add", (once, never): "delete"}
+    for (old, new), kind in kinds.items():
+        lines = {"update": "-x\n+y\n", "add": "+y\n", "delete": "-x\n"}[kind]
+        assert [edit.kind for edit in parse_patch(diff.format(old, new) + lines).files] == [kind], (old, new)
+
+
+def test_blocks_of_code_around_a_damaged_diff():
+    diff = "--- a/a.py\n+++ b/a.py\n@@ @@\n-x\n+y\n"
+    for text in (f"It was:\n```\nold\n```\nIt is:\n```diff\n{diff}", f"```diff\n{diff}", f"{diff}```\n"):
+        edit = parse_patch(text).files[0]
+        assert (edit.hunks[0].before, edit.hunks[0].after) == (("x",), ("y",)), text
+
+
+def test_binary_files_next_to_a_damaged_diff():
+    diff = "--- a/a.py\n+++ b/a.py\n@@ @@\n-x\n+y\n"
+    line = "Binary files a/x.png and b/x.png differ\n"
+    plain = parse_patch(line + diff)
+    assert [edit.path for edit in plain.files] == ["a.py"] and plain.warnings == (f"not applied: {line.strip()}",)
+    by_git = parse_patch(f"diff --git a/x.png b/x.png\nindex 1..2 100644\n{line}diff --git a/a.py b/a.py\n{diff}")
+    assert [(edit.path, edit.problem and edit.problem[0].value) for edit in by_git.files] == [("x.png", "unsupported"), ("a.py", None)]
+
+
+def test_an_unfinished_search_block_is_an_error():
+    with pytest.raises(PatchParseError, match="has no ======= divider"):
+        parse_patch("a.py\n<<<<<<< SEARCH\n")

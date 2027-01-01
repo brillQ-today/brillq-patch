@@ -4,8 +4,9 @@ from __future__ import annotations
 
 __version__ = "0.1.0"
 
-from .apply import apply_hunks, apply_to_dir, apply_to_text
+from .apply import apply_to_dir, apply_to_text
 from .feedback import render_feedback
+from .hunks import apply_hunks
 from .model import (
     Closest,
     FileEdit,
@@ -21,8 +22,10 @@ from .model import (
     Status,
 )
 from .parse import detect_format, parse_patch
+from .undo import Backup, UndoError
 
 __all__ = [
+    "Backup",
     "Closest",
     "FileEdit",
     "FileResult",
@@ -35,6 +38,7 @@ __all__ = [
     "PatchResult",
     "Reason",
     "Status",
+    "UndoError",
     "__version__",
     "apply_hunks",
     "apply_to_dir",

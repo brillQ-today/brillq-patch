@@ -16,16 +16,20 @@ brillq-patch applies an edit only when every change fits exactly one place in th
    ```bash
    brillq-patch check change.diff --root .
    ```
-3. If the check passes, apply it:
+3. If the check passes, apply it and keep the way back:
    ```bash
-   brillq-patch apply change.diff --root .
+   brillq-patch apply change.diff --root . --backup back.json
    ```
+   For a diff that a program made, such as the output of `git diff`, add `--exact`: nothing is repaired then.
+   If the tests fail afterwards, `brillq-patch undo back.json` puts every file of the patch back.
 4. If a change is rejected, read the message for that change and resend only that change:
    - "not found": copy the lines to replace exactly from the file as it is now. Read the file again if it may have changed.
    - "occur N times" or "similar to more than one place": add two or three unchanged lines before or after the change so it fits one place. "With other white space" means that the same lines also stand at another depth.
    - "only adds lines": include the unchanged lines just above the insertion point.
    - "already present": nothing to do, the file already contains the change.
    - "the name can mean": write the exact name of the file in backticks on the line above the block, or in `--- a/path` and `+++ b/path` lines.
+   - "only with a confidence of": the lines fit after a repair. Copy them exactly from the file, white space included.
+   Read the remarks on applied changes too. "Written as sent" means that an added line holds curled quotes, long dashes or non-breaking spaces that the file uses nowhere else; correct it if they are not meant.
 5. Use `--json` when a program reads the result. Exit code 0: applied or already present. 1: rejected, nothing written. 2: no patch found.
 
 ## Writing edits that apply on the first try
@@ -43,6 +47,8 @@ from brillq_patch import apply_to_dir
 
 result = apply_to_dir(".", edit_text)
 print(result.feedback())
+if result.ok and not checks_pass():      # your own tests
+    result.undo()                        # every file as it was before the patch
 ```
 
 ## Show the result to a person

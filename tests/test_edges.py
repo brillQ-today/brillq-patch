@@ -25,7 +25,7 @@ from brillq_patch import (
 )
 from brillq_patch import demo as tour
 from brillq_patch.cli import main
-from brillq_patch.fsutil import TextFile, UnsafePathError, resolve_inside, write_all
+from brillq_patch.fsutil import Stored, UnsafePathError, resolve_inside, write_all
 from brillq_patch.normalize import restore_plain
 
 CODE = "def total(items):\n    result = 0\n    for item in items:\n        result += item\n    return result\n"
@@ -100,7 +100,7 @@ def test_a_write_that_fails_leaves_nothing_behind(tmp_path, monkeypatch):
 
     monkeypatch.setattr(os, "fsync", full)
     with pytest.raises(OSError, match="No space left"):
-        write_all({target: TextFile("after")})
+        write_all({target: Stored(b"after")})
     assert [p.name for p in tmp_path.iterdir()] == ["a.txt"] and target.read_text(encoding="utf-8") == "before"
 
 
@@ -237,7 +237,7 @@ def test_the_similarity_option(tmp_path, capsys):
     (tmp_path / "a.py").write_text(CODE, encoding="utf-8")
     change = tmp_path / "change.diff"
     change.write_text("--- a.py\n+++ a.py\n@@ -1,3 +1,3 @@\n def total(item):\n-    result = 0\n+    result = 0.0\n     for item in items:\n", encoding="utf-8")
-    options = main.__globals__["_similarity"]
+    options = main.__globals__["_share"]
     assert options("0.8") == 0.8
     with pytest.raises(Exception, match="not between 0 and 1"):
         options("1.8")

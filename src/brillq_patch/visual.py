@@ -5,7 +5,8 @@ from __future__ import annotations
 import difflib
 from collections.abc import Mapping
 
-from ._stage import Stage, cell, fit, grid, listing, page, section
+from ._stage import Stage, cell, fit, grid, listing, page, section, text_width
+from .feedback import REPAIRS
 from .model import FileResult, HunkResult, PatchResult, Status
 
 
@@ -19,6 +20,11 @@ def _story(hunk: HunkResult) -> str:
     if hunk.claimed_line and hunk.line and hunk.claimed_line != hunk.line:
         return f"model said {hunk.claimed_line}, it is {hunk.line}"
     return f"line {hunk.line}" if hunk.line else "fits"
+
+
+def _sure(hunk: HunkResult) -> str:
+    """How certain the place is, for a change that had to be repaired."""
+    return "" if hunk.confidence in (None, 1.0) else f"confidence {hunk.confidence:.2f}"
 
 
 def draw(result: PatchResult, texts: Mapping[str, str]) -> Stage:
@@ -57,16 +63,20 @@ def draw(result: PatchResult, texts: Mapping[str, str]) -> Stage:
         y = top + room * (number + 0.5)
         at = 0.8 + 0.35 * number
         bad = hunk.status is Status.REJECTED
-        stage.box(60, y - 31, 300, 62, "red" if bad else "ink", "redwash" if bad else "card", at=at)
-        stage.text(76, y - 6, f"change {hunk.index} in {file.path or 'the file'}", 16, at=at + 0.1, limit=270)
-        stage.text(76, y + 20, _story(hunk), 23, "hand", "red" if bad else "goldtext", at=at + 0.3, limit=270)
+        stage.box(60, y - 31, 350, 62, "red" if bad else "ink", "redwash" if bad else "card", at=at)
+        story, sure = _story(hunk), _sure(hunk)
+        space = 320 - (text_width(sure, 13) + 12 if sure else 0)
+        stage.text(76, y - 6, f"change {hunk.index} in {file.path or 'the file'}", 16, at=at + 0.1, limit=320)
+        stage.text(76, y + 20, story, 23 if text_width(story, 23, "hand") <= space else 19, "hand", "red" if bad else "goldtext", at=at + 0.3, limit=space)
+        if sure:
+            stage.text(396, y + 19, sure, 13, colour="soft", anchor="end", at=at + 0.5)
         sheet = files.index(file)
         lines = list(hunk.candidates[:4]) if bad else _landing(file, hunk, texts)
         for line in lines:
             if (sheet, line) in spots:
-                stage.thread((364, y), (start + sheet * (wide + gap) - 8, spots[sheet, line]), "red" if bad else "gold", at=at + 0.4, broken=0.8 if bad else 0)
+                stage.thread((414, y), (start + sheet * (wide + gap) - 8, spots[sheet, line]), "red" if bad else "gold", at=at + 0.4, broken=0.8 if bad else 0)
         if bad and not lines:
-            stage.thread((364, y), (start + sheet * (wide + gap) - 8, y), "red", at=at + 0.4, broken=0.6)
+            stage.thread((414, y), (start + sheet * (wide + gap) - 8, y), "red", at=at + 0.4, broken=0.6)
     if not cards:
         room = (start - 80) if files else 1080
         stage.note(60, top + 60, [fit(f"{f.kind} {f.path or ''}", room, 27, "hand") for f in files] or ["no change in it"], 27, at=0.8)
@@ -145,9 +155,11 @@ def report(result: PatchResult, texts: Mapping[str, str]) -> str:
             where = ", ".join(map(str, hunk.candidates)) if hunk.candidates else hunk.line or ""
             claimed = hunk.claimed_line
             rows.append([cell(file.path or "", "code"), cell(hunk.header.strip() or f"change {hunk.index}", "code"), cell(hunk.status.value, tones.get(hunk.status, "soft")),
-                         cell("" if claimed is None else claimed), cell(where), cell((hunk.strategy or "").replace("_", " ")), cell(hunk.message)])
+                         cell("" if claimed is None else claimed), cell(where), cell((hunk.strategy or "").replace("_", " ")),
+                         cell("" if hunk.confidence is None else f"{hunk.confidence:.2f}"),
+                         cell(", ".join(REPAIRS[name] for name in hunk.repairs)), cell(hunk.message)])
         if not file.hunks:
-            rows.append([cell(file.path or "", "code"), cell(file.kind), cell(file.status.value, tones.get(file.status, "soft")), "", "", "", cell(file.message)])
-    head = ["File", "Change", "Result", "Line the model gave", "Line found", "Found by", "Remark"]
+            rows.append([cell(file.path or "", "code"), cell(file.kind), cell(file.status.value, tones.get(file.status, "soft")), *[""] * 5, cell(file.message)])
+    head = ["File", "Change", "Result", "Line the model gave", "Line found", "Found by", "Confidence", "Repaired", "Remark"]
     return page(draw(result, texts), facts, [section("Every change", grid(head, rows)),
                                              section("What to send back to the model", listing(result.feedback()))], "brillq-patch")
