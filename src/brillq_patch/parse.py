@@ -12,12 +12,12 @@
 from __future__ import annotations
 
 import contextlib
-import difflib
 import re
 from collections.abc import Iterable
 from dataclasses import dataclass, replace
 from datetime import datetime
 
+from .match import LONG_LINE, shared
 from .model import FileEdit, Hunk, Op, Patch, PatchParseError, Reason
 
 HUNK_HEADER = re.compile(
@@ -64,8 +64,9 @@ SR_DIVIDER = re.compile(r"^\s*={5,9}\s*$")
 SR_END = re.compile(r"^\s*>{5,9}\s*REPLACE\b.*$", re.I)
 AP_BEGIN = re.compile(r"^\*\*\*\s*Begin Patch\s*$")
 AP_END = re.compile(r"^\*\*\*\s*End Patch\s*$")
-AP_FILE = re.compile(r"^\*\*\*\s*(Update|Add|Delete) File:\s*(.+?)\s*$")
-AP_MOVE = re.compile(r"^\*\*\*\s*Move to:\s*(.+?)\s*$")
+AP_FILE = re.compile(r"^\*\*\*\s*(Update|Add|Delete) File:(.+)$")
+AP_MOVE = re.compile(r"^\*\*\*\s*Move to:(.+)$")
+STAMP = re.compile(r"\s\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2}(\.\d+)?(\s*[+-]\d{4})?$")  # behind a name, with spaces instead of a tab
 AP_EOF = re.compile(r"^\*\*\*\s*End of File\s*$")
 DEV_NULL = "/dev/null"
 GIT_MARKS = {"a/", "b/", "c/", "i/", "o/", "w/", "1/", "2/"}  # what git puts before a name, by its settings
@@ -221,8 +222,8 @@ def clean_path(raw: str, git: bool = True, prefix: bool = False) -> str | None:
         path = _unescape(path[1:-1]) if quoted else path[1:-1]
     if path == DEV_NULL:
         return DEV_NULL
-    # Drop a trailing timestamp written with spaces instead of a tab.
-    path = re.sub(r"\s+\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2}(\.\d+)?(\s*[+-]\d{4})?$", "", path)
+    if stamp := STAMP.search(path):
+        path = path[: stamp.start()].rstrip()
     if git and not prefix and path.startswith(("a/", "b/")):
         path = path[2:]
     while path.startswith("./"):
@@ -271,7 +272,7 @@ def _named_on(line: str) -> tuple[str, ...]:
     """The file that a line above an edit names: nothing when it names none, one name when that is clear, or
     every name that it can mean."""
     text = line.strip()
-    if FENCE.match(text) or SR_START.match(text) or SR_END.match(text):
+    if len(text) > LONG_LINE or FENCE.match(text) or SR_START.match(text) or SR_END.match(text):
         return ()
     spans = {span for span in CODE.findall(text) if "/" in span or FILE_NAME.search(span) or BARE_NAME.match(span)}
     if len(spans) == 1:
@@ -648,14 +649,13 @@ def _path_from_fence(line: str) -> tuple[str, ...]:
 
 
 def _hunk_from_blocks(search: list[str], replace: list[str]) -> Hunk:
-    matcher = difflib.SequenceMatcher(None, search, replace, autojunk=False)
     ops: list[Op] = []
-    for tag, i1, i2, j1, j2 in matcher.get_opcodes():
-        if tag == "equal":
-            ops.extend(Op(" ", line) for line in search[i1:i2])
-        else:
-            ops.extend(Op("-", line) for line in search[i1:i2])
-            ops.extend(Op("+", line) for line in replace[j1:j2])
+    i = j = 0
+    for a, b, size in (*shared(search, replace), (len(search), len(replace), 0)):
+        ops += (Op("-", line) for line in search[i:a])
+        ops += (Op("+", line) for line in replace[j:b])
+        ops += (Op(" ", line) for line in search[a : a + size])
+        i, j = a + size, b + size
     return Hunk(tuple(ops))
 
 

@@ -11,6 +11,8 @@ from dataclasses import dataclass
 from functools import partial
 from pathlib import Path, PurePosixPath
 
+LONGEST = 4096  # characters of a path; Linux knows no longer ones
+
 
 class UnsafePathError(ValueError):
     """The path would leave the root directory or touch a protected place."""
@@ -30,6 +32,8 @@ def resolve_inside(root: Path, rel: str, allow_git_dir: bool = False) -> Path:
     """Map a path from a patch to a real path that is guaranteed to stay inside ``root``."""
     if not rel or "\x00" in rel:
         raise UnsafePathError("empty or invalid path")
+    if len(rel) > LONGEST:
+        raise UnsafePathError(f"path of {len(rel):,} characters, which no file can have: {rel[:60]}...")
     root = root.resolve()
     text = rel.replace("\\", "/")
     if text.startswith("/") or (len(text) > 1 and text[1] == ":"):

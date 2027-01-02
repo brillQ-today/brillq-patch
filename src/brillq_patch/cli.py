@@ -142,14 +142,14 @@ def _main(argv: list[str] | None = None) -> int:
         else:
             echo(f"brillq-patch: {error}", file=sys.stderr)
         return 2
-    if args.report:
-        from . import visual
-
-        save_report(args.report, visual.draw(result, before), visual.report(result, before))
     if args.json:
         echo(json.dumps(result.to_dict(), indent=2))
     else:
         echo(result.feedback())
+    if args.report:  # after the answer: when the report cannot be saved, it is known what has happened to the files
+        from . import visual
+
+        save_report(args.report, visual.draw(result, before), visual.report(result, before))
     return 0 if result.ok else 1
 
 

@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
-import difflib
 from collections.abc import Mapping
 
 from ._stage import Stage, cell, fit, grid, listing, page, section, text_width
 from .feedback import REPAIRS
+from .match import shared
 from .model import FileResult, HunkResult, PatchResult, Status
 
 
@@ -88,8 +88,13 @@ def _changed(file: FileResult, texts: Mapping[str, str]) -> list[tuple[int, rang
     before = texts.get(file.path or "", "")
     if file.text is None or not before or before == file.text:
         return []
-    matcher = difflib.SequenceMatcher(None, before.splitlines(), file.text.splitlines(), autojunk=False)
-    return [(i1 + 1, range(j1 + 1, max(j2, j1 + 1) + 1)) for tag, i1, _, j1, j2 in matcher.get_opcodes() if tag != "equal"]
+    old, new = before.splitlines(), file.text.splitlines()
+    places, i, j = [], 0, 0
+    for a, b, size in (*shared(old, new), (len(old), len(new), 0)):
+        if i < a or j < b:
+            places.append((i + 1, range(j + 1, max(b, j + 1) + 1)))
+        i, j = a + size, b + size
+    return places
 
 
 def _landing(file: FileResult, hunk: HunkResult, texts: Mapping[str, str]) -> list[int]:

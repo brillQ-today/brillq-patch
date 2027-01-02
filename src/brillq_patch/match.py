@@ -16,8 +16,10 @@ The order of the hunks proves nothing, because models do not keep to it.
 from __future__ import annotations
 
 import difflib
+import itertools
 import re
-from collections.abc import Callable
+from collections import Counter
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 
 from .model import Closest, Hunk, Options
@@ -33,6 +35,7 @@ DEFINITION = re.compile(
 # access labels.
 CONTINUES = re.compile(r"^\s*([)\]}{]|#|//|/\*|\*|(public|private|protected)\b[\w ]*:\s*$)")
 LONG_LINE = 1000
+WORK = 3_000_000  # steps of one comparison, about half a second
 
 
 @dataclass
@@ -108,6 +111,42 @@ def find_all(index: FileIndex, needle: list[str], name: str, key: Callable[[str]
     return found
 
 
+def _ends(a: Sequence[str], b: Sequence[str]) -> tuple[int, int]:
+    """How much two texts or lists of lines have in common at the start, and at the end of what is left."""
+    shorter = min(len(a), len(b))
+    head = next((i for i in range(shorter) if a[i] != b[i]), shorter)
+    return head, next((i for i in range(shorter - head) if a[-1 - i] != b[-1 - i]), shorter - head)
+
+
+def shared(old: Sequence[str], new: Sequence[str]) -> list[tuple[int, int, int]]:
+    """What two lists of lines, or two texts, have in common: where each piece begins in both, and its length.
+
+    These are the pieces that difflib finds. Where the same few lines stand again and again it
+    would search for minutes, so after a fixed amount of work only the start and the end of
+    the places that are left are compared.
+    """
+    matcher = difflib.SequenceMatcher(None, old, new, autojunk=False)
+    often = Counter(new)
+    steps = [0, *itertools.accumulate(1 + often[item] for item in old)]
+    left = WORK
+    places = [(0, len(old), 0, len(new))]
+    found: list[tuple[int, int, int]] = []
+    while places:
+        i, i_end, j, j_end = places.pop()
+        left -= steps[i_end] - steps[i]
+        if i == i_end or j == j_end:
+            continue
+        if left < 0:
+            head, tail = _ends(old[i:i_end], new[j:j_end])
+            found += (i, j, head), (i_end - tail, j_end - tail, tail)
+            continue
+        a, b, size = matcher.find_longest_match(i, i_end, j, j_end)
+        if size:
+            found.append((a, b, size))
+            places += (i, a, j, b), (a + size, i_end, b + size, j_end)
+    return sorted(piece for piece in found if piece[2])
+
+
 def line_ratio(a: str, b: str) -> float:
     if a == b:
         return 1.0
@@ -116,10 +155,7 @@ def line_ratio(a: str, b: str) -> float:
     if max(len(a), len(b)) > LONG_LINE:
         # Comparing long (minified) lines in full takes minutes; a common start and end
         # give a lower bound of the same measure.
-        shorter = min(len(a), len(b))
-        head = next((i for i in range(shorter) if a[i] != b[i]), shorter)
-        tail = next((i for i in range(shorter - head) if a[-1 - i] != b[-1 - i]), shorter - head)
-        return 2 * (head + tail) / (len(a) + len(b))
+        return 2 * sum(_ends(a, b)) / (len(a) + len(b))
     matcher = difflib.SequenceMatcher(None, a, b, autojunk=False)
     if matcher.real_quick_ratio() < 0.5 or matcher.quick_ratio() < 0.5:
         return 0.0

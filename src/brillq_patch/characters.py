@@ -9,7 +9,7 @@ such a proof an added line stays as it was sent, and the result says so.
 from __future__ import annotations
 
 import ast
-import difflib
+import heapq
 import itertools
 import json
 import warnings
@@ -17,7 +17,7 @@ from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from pathlib import PurePosixPath
 
-from .match import FileIndex
+from .match import WORD, FileIndex, shared
 from .model import Hunk, Op
 from .normalize import character_class, restore_plain
 
@@ -106,19 +106,23 @@ def _read(shown: str, line: str) -> tuple[set[str], set[str], set[str]]:
     return altered, _kinds("".join(a if a == b else "\n" for a, b in pairs)), kept
 
 
-def _carried_over(text: str, replaced: list[tuple[str, str]]) -> str:
+def _carried_over(text: str, replaced: list[tuple[str, str, set[str]]], keep: int = 25) -> str:
     """An added line with the characters of the line that it replaces.
 
-    Where the patch repeats the replaced line in other characters than the file has, the parts
-    that the added line takes over from it get the characters of the file.
+    ``replaced`` holds the lines that the patch repeats in other characters than the file has,
+    both forms and their words. The parts that the added line takes over from the one most
+    like it get the characters of the file. Of many lines only those with most words in common are compared.
     """
-    near = [(difflib.SequenceMatcher(None, shown, text, autojunk=False), shown, line)
-            for shown, line in replaced if shown != line and shown.strip()]
+    if len(replaced) > keep:
+        words = set(WORD.findall(text))
+        replaced = heapq.nlargest(keep, replaced, key=lambda item: len(words & item[2]))
+    near = [(shared(shown, text), shown, line) for shown, line, _ in replaced]
     if not near:
         return text
-    matcher, shown, line = max(near, key=lambda item: item[0].ratio())
+    likeness = [2 * sum(size for _, _, size in common) / (len(shown) + len(text)) for common, shown, _ in near]
+    common, shown, line = near[likeness.index(max(likeness))]
     pairs = aligned(shown, line)
-    if pairs is None or matcher.ratio() < 0.5:
+    if pairs is None or max(likeness) < 0.5:
         return text
     origin: dict[int, tuple[str, str]] = {}
     at = 0
@@ -127,7 +131,7 @@ def _carried_over(text: str, replaced: list[tuple[str, str]]) -> str:
             origin[at] = (a, b)
         at += len(a)
     out = list(text)
-    for i, j, size in matcher.get_matching_blocks():
+    for i, j, size in common:
         for k in range(size):
             a, b = origin.get(i + k, ("", ""))
             if a != b and k + len(a) <= size:
@@ -195,6 +199,7 @@ def settle(hunk: Hunk, window: list[str], added: list[str | None], index: FileIn
     known.altered |= altered
     replaced = [(op.text.removesuffix("\r"), line) for op, line in shown if op.kind == "-"]
     gone = {text for pair in replaced for text in pair}
+    altered_lines = [(text, line, set(WORD.findall(text))) for text, line in replaced if text != line and text.strip()]
     result = Settled([], notes, repairs)
     kept: dict[str, int] = {}
     plain_again = as_in_file = 0
@@ -202,7 +207,7 @@ def settle(hunk: Hunk, window: list[str], added: list[str | None], index: FileIn
         if text is None:
             result.lines.append(None)
             continue
-        line = _carried_over(text, replaced)
+        line = _carried_over(text, altered_lines)
         mapping: dict[str, str] = {}
         for char in {char for char in line if restore_plain(char) is not None}:
             kind, plain = character_class(char), restore_plain(char) or ""

@@ -15,8 +15,8 @@ from .normalize import TIERS, exact, indent
 DEFAULT = Options()
 # Lines that stand in so many places that finding one proves nothing.
 COMMONPLACE = re.compile(
-    r"^\W*(?:(?:return|break|continue|pass|else|end|try|finally|do|then|fi|done|begin)\b)?"
-    r"\W*(?:None|True|False|null|true|false|self|this|\d)?\W*$"
+    r"^\W*(?:(?:return|break|continue|pass|else|end|try|finally|do|then|fi|done|begin)\b\W*)?"
+    r"(?:(?:None|True|False|null|true|false|self|this|\d)\W*)?$"
 )
 
 

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import runpy
 import sys
@@ -120,6 +121,25 @@ def test_command_line_mistakes(tmp_path, capsys):
         main(["check", "--min-similarity", "90"])
     assert stop.value.code == 2
     assert "not between 0 and 1" in capsys.readouterr().err
+
+
+def test_the_answer_comes_even_when_the_report_cannot_be_saved(tmp_path, capsys):
+    (tmp_path / "f.txt").write_bytes(b"a\n")
+    (tmp_path / "p.diff").write_bytes(b"--- a/f.txt\n+++ b/f.txt\n@@ -1 +1 @@\n-a\n+b\n")
+    (tmp_path / "report.html").mkdir()
+    assert main(["apply", str(tmp_path / "p.diff"), "--root", str(tmp_path), "--report", str(tmp_path / "report.html")]) == 2
+    said = capsys.readouterr()
+    assert "f.txt: applied" in said.out and "is a folder" in said.err
+    assert (tmp_path / "f.txt").read_bytes() == b"b\n"
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="other systems have no such names")
+def test_a_name_that_is_not_utf_8_is_written_out_in_the_answer(tmp_path, capsys):
+    (tmp_path / "root").mkdir()
+    (tmp_path / "p.diff").write_bytes(b"--- /dev/null\n+++ b/caf\xe9.txt\n@@ -0,0 +1 @@\n+x\n")
+    assert main(["apply", str(tmp_path / "p.diff"), "--root", str(tmp_path / "root")]) == 0
+    assert "caf\\udce9.txt: " in capsys.readouterr().out
+    assert os.listdir(os.fsencode(tmp_path / "root")) == [b"caf\xe9.txt"]
 
 
 def test_json_report_of_rejections(tmp_path, capsys):
