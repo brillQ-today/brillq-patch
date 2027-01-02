@@ -301,7 +301,7 @@ A diff of git also names the version that comes out, in its `index` line. When t
 1 of 1 file rejected. No file was changed, because the patch is applied all or nothing.
 src/report.py: rejected.
   change 2 of 3 was not applied: the lines to replace were not found.
-    Closest match starts at line 41 (similarity 0.83).
+    Closest match starts at line 41 (similarity 0.86).
     expected: total = sum(values)
     in file:  total = sum(v for v in values if v is not None)
     Copy the lines to replace exactly from the current file, include two or three unchanged lines around the change, and send this change again.

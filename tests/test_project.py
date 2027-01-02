@@ -36,6 +36,29 @@ def test_links_lead_somewhere(name):
     assert {target[1:] for target in targets if target.startswith("#")} <= headings
 
 
+def test_the_readme_shows_what_the_model_gets_back(tmp_path):
+    (tmp_path / "src").mkdir()
+    lines = ["import csv", *(f"LIMIT_{number} = {number}" for number in range(2, 41)), "def report(values):", "    total = sum(v for v in values if v is not None)", "    return total"]
+    (tmp_path / "src" / "report.py").write_bytes("\n".join([*lines, "", "def show(text):", "    print(text)", ""]).encode())
+    patch = """--- a/src/report.py
++++ b/src/report.py
+@@ -1,2 +1,3 @@
+ import csv
++import sys
+ LIMIT_2 = 2
+@@ -41,3 +42,3 @@
+ def report(values):
+-    total = sum(values)
++    total = round(sum(values), 2)
+     return total
+@@ -45,2 +46,2 @@
+ def show(text):
+-    print(text)
++    print(text, file=sys.stderr)
+"""
+    assert f"```text\n{brillq_patch.apply_to_dir(tmp_path, patch).feedback()}\n```\n" in read("README.md")
+
+
 @pytest.mark.skipif(not (ROOT / "validation").is_dir(), reason="the source archive has no measurement")
 def test_the_measured_figures_are_shown_as_they_are():
     picture = runpy.run_path(str(ROOT / "validation" / "picture.py"))
