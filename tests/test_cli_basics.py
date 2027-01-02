@@ -172,11 +172,23 @@ def test_command_line_mistakes(tmp_path, capsys):
 def test_the_answer_comes_even_when_the_report_cannot_be_saved(tmp_path, capsys):
     (tmp_path / "f.txt").write_bytes(b"a\n")
     (tmp_path / "p.diff").write_bytes(b"--- a/f.txt\n+++ b/f.txt\n@@ -1 +1 @@\n-a\n+b\n")
-    (tmp_path / "report.html").mkdir()
-    assert main(["apply", str(tmp_path / "p.diff"), "--root", str(tmp_path), "--report", str(tmp_path / "report.html")]) == 2
+    (tmp_path / "taken").write_bytes(b"")  # a file where the folder of the report would have to be
+    assert main(["apply", str(tmp_path / "p.diff"), "--root", str(tmp_path), "--report", str(tmp_path / "taken" / "report.html")]) == 2
     said = capsys.readouterr()
-    assert "f.txt: applied" in said.out and "is a folder" in said.err
+    assert "f.txt: applied" in said.out and said.err.startswith("brillq-patch: ")
     assert (tmp_path / "f.txt").read_bytes() == b"b\n"
+
+
+def test_a_report_that_would_cost_a_file_is_refused_before_anything_is_applied(tmp_path, capsys):
+    (tmp_path / "f.txt").write_bytes(b"a\n")
+    (tmp_path / "p.diff").write_bytes(b"--- a/f.txt\n+++ b/f.txt\n@@ -1 +1 @@\n-a\n+b\n")
+    (tmp_path / "folder.html").mkdir()
+    for report, words in ((tmp_path / "folder.html", "is a folder"), (tmp_path / "p.diff", "is not a report of this tool")):
+        with pytest.raises(SystemExit) as stop:
+            main(["apply", str(tmp_path / "p.diff"), "--root", str(tmp_path), "--report", str(report)])
+        said = capsys.readouterr()
+        assert stop.value.code == 2 and words in said.err and not said.out
+    assert (tmp_path / "f.txt").read_bytes() == b"a\n" and (tmp_path / "p.diff").read_bytes().startswith(b"--- a/f.txt")
 
 
 @pytest.mark.skipif(sys.platform != "linux", reason="other systems have no such names")
