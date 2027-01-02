@@ -271,7 +271,7 @@ def test_copies_and_binary_changes_are_rejected_not_skipped(root):
 def test_check_does_not_claim_to_have_applied_anything(root):
     text = apply_to_dir(root, CHANGE_A, dry_run=True).feedback()
     assert text.startswith("Every change fits. Nothing was written")
-    assert "a.txt: fits, not written (update, 1 change(s))." in text
+    assert "a.txt: fits, not written (update, 1 change)." in text
 
 
 def test_one_text_in_memory():

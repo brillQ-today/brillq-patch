@@ -18,7 +18,7 @@ from dataclasses import dataclass, replace
 from datetime import datetime
 
 from .match import LONG_LINE, shared
-from .model import FileEdit, Hunk, Op, Patch, PatchParseError, Reason
+from .model import FileEdit, Hunk, Op, Patch, PatchParseError, Reason, counted
 
 HUNK_HEADER = re.compile(
     r"^@@+[ \t]*(?:-(\d+)(?:,(\d+))?[ \t]*)?(?:\+(\d+)(?:,(\d+))?[ \t]*)?(?:@@+(.*)|$)"
@@ -532,7 +532,7 @@ def parse_unified(text: str) -> Patch:
             dropped = ops[keep:]
             if all(op.assumed for op in dropped):
                 warnings.append(
-                    f"ignored {len(dropped)} line(s) after a hunk that its header did not count"
+                    f"ignored {counted(len(dropped), 'line')} after a hunk that its header did not count"
                 )
                 ops = ops[:keep]
             else:

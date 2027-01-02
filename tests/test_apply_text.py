@@ -201,7 +201,7 @@ def test_typographic_characters_are_restored_in_added_lines():
     result = apply_to_text(QUOTED, patch)
     assert result.text == ('def greet(name):\n    print("Hello, " + name.title())\n'
                            "    log('greeted')\n    return name\n")
-    assert "plain characters restored in 2 added line(s)" in result.hunks[0].message
+    assert "plain characters restored in 2 added lines (" in result.hunks[0].message
 
 
 def test_typographic_characters_the_file_uses_are_kept():
@@ -218,7 +218,7 @@ def test_the_language_of_the_file_proves_that_quotes_were_curled():
     patch = "@@\n def home():\n+    log(\u201chome\u201d)\n     return os.getcwd()\n"
     assert '    log("home")\n' in apply_to_text(text, patch, path="app.py").text
     kept = apply_to_text(text, patch)  # no name, so the language is not known and nothing proves the damage
-    assert "    log(\u201chome\u201d)\n" in kept.text and "they are written as sent" in kept.hunks[0].message
+    assert "    log(\u201chome\u201d)\n" in kept.text and "written as sent" in kept.hunks[0].message
 
 
 def test_typographic_change_that_is_the_point_is_kept():

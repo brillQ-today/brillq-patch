@@ -168,7 +168,7 @@ def test_what_the_model_is_told_about_one_text():
     wrong = "<<<<<<< SEARCH\n    result = null\n=======\n    result = 0.0\n>>>>>>> REPLACE\n"
     first, *rest = apply_to_text(CODE, wrong).feedback().splitlines()
     assert first == "The text: rejected." and any("line 2 " in line for line in rest) and "    in file:  result = 0" in rest
-    assert apply_to_text(CODE, wrong.replace("null", "0")).feedback() == "The text: applied (update, 1 change(s))."
+    assert apply_to_text(CODE, wrong.replace("null", "0")).feedback() == "The text: applied (update, 1 change)."
     assert apply_to_text(CODE, f"total.py\n{wrong}").feedback().startswith("total.py: rejected.\n  change 1 of 1 was not applied")
 
 

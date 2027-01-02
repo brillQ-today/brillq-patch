@@ -37,6 +37,11 @@ class Reason(str, enum.Enum):
     UNCERTAIN = "uncertain"
 
 
+def counted(number: int, word: str) -> str:
+    """``1 line`` or ``2 lines``."""
+    return f"{number} {word}{'s' * (number != 1)}"
+
+
 # Said of a change that asks for nothing that can be seen: its lines differ at most in what a damaged diff loses.
 NO_DIFFERENCE = ("the lines it removes and the lines it adds read the same; a change of line ends or of a "
                  "byte order mark needs an undamaged diff")

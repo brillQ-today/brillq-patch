@@ -11,7 +11,7 @@ from pathlib import Path
 from . import __version__
 from ._console import echo, report_option, run_cli, save_report
 from .apply import apply_to_dir
-from .model import Options, PatchParseError, PatchResult, Reason
+from .model import Options, PatchParseError, PatchResult, Reason, counted
 from .undo import Backup, UndoError
 
 
@@ -112,7 +112,7 @@ def _undo(path: str, root: str | None) -> int:
         return 1
     for name in names:
         echo(f"{name}: as it was before the patch.")
-    echo(f"The patch is taken back, {len(names)} file(s) restored." if names else "Nothing to take back: every file is as it was before the patch.")
+    echo(f"The patch is taken back, {counted(len(names), 'file')} restored." if names else "Nothing to take back: every file is as it was before the patch.")
     return 0
 
 

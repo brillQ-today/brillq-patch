@@ -555,7 +555,7 @@ def test_blank_unchanged_lines_at_the_edges_need_not_stand_in_the_file():
     patch = "@@ -1,5 +1,5 @@\n \n def f():\n-    a = 1\n+    a = 2\n     return a\n \n"
     result = apply_to_text(text, patch)
     assert result.text == text.replace("a = 1", "a = 2")
-    assert "2 blank unchanged line(s)" in result.hunks[0].message
+    assert "2 blank unchanged lines at" in result.hunks[0].message
     at_end = apply_to_text(text, "@@ -4,3 +4,4 @@\n def g():\n     pass\n+    return\n \n")
     assert at_end.text == text + "    return\n"
     assert apply_to_text(at_end.text, "@@ -4,3 +4,4 @@\n def g():\n     pass\n+    return\n \n").text == at_end.text
@@ -566,8 +566,8 @@ def test_blank_line_and_text_after_the_last_change_are_ignored_together():
     patch = "@@ -4,9 +4,9 @@\n def g():\n-    pass\n+    return f() + 1\n \n[end of a.py]\n"
     result = apply_to_text(text, patch)
     assert result.text == text.replace("pass", "return f() + 1")
-    assert "1 blank unchanged line(s)" in result.hunks[0].message
-    assert "1 trailing line(s)" in result.hunks[0].message
+    assert "1 blank unchanged line at" in result.hunks[0].message
+    assert "1 trailing line without" in result.hunks[0].message
     assert apply_to_text(result.text, patch).status is Status.ALREADY_APPLIED
 
 

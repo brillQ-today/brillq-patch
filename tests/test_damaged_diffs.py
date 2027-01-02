@@ -123,7 +123,7 @@ def test_the_language_of_a_made_file_proves_what_was_altered(project):
     result = apply_to_dir(project, MADE.format("hello.py"))
     assert (project / "hello.py").read_bytes() == b'def hello(name):\n    return "hi " + name\n'
     assert result.confidence == 0.98 and result.files[0].hunks[0].repairs == ("characters",)
-    assert "plain characters restored in 1 line(s)" in result.feedback()
+    assert "plain characters restored in 1 line (" in result.feedback()
     again = apply_to_dir(project, MADE.format("hello.py"))
     assert again.files[0].status is Status.ALREADY_APPLIED
 
@@ -131,7 +131,7 @@ def test_the_language_of_a_made_file_proves_what_was_altered(project):
 def test_without_a_proof_a_made_file_is_written_as_sent(project):
     result = apply_to_dir(project, MADE.format("hello.txt"))
     assert "“hi ”" in (project / "hello.txt").read_text(encoding="utf-8")
-    assert result.confidence == 1.0 and "1 line(s) contain typographic quotes; they are written as sent" in result.feedback()
+    assert result.confidence == 1.0 and "1 line with typographic quotes, written as sent" in result.feedback()
     valid = 'text = "He said “yes”"\n'
     apply_to_dir(project, f"--- /dev/null\n+++ b/b.py\n@@ -0,0 +1 @@\n+{valid}")
     assert (project / "b.py").read_text(encoding="utf-8") == valid

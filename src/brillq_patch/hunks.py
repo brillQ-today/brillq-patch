@@ -9,7 +9,7 @@ from dataclasses import dataclass, field, replace
 
 from .characters import Evidence, Settled, settle
 from .match import FileIndex, Match, Miss, choose, closest, find_all, locate, reindent_ops
-from .model import NO_DIFFERENCE, FileEdit, Hunk, HunkResult, Op, Options, Reason, Status
+from .model import NO_DIFFERENCE, FileEdit, Hunk, HunkResult, Op, Options, Reason, Status, counted
 from .normalize import TIERS, exact, indent
 
 DEFAULT = Options()
@@ -295,10 +295,10 @@ def _without_blank_edges(hunk: Hunk) -> Iterable[tuple[Hunk, str]]:
         start, end = blank.index(False), len(blank) - blank[::-1].index(False)
         for ops in dict.fromkeys((whole.ops[:end], whole.ops[start:end])):
             if len(ops) < len(whole.ops) and any(op.kind != "+" and op.text.strip() for op in ops):
-                note = (f"ignored {len(whole.ops) - len(ops)} blank unchanged line(s) at the edge of the "
+                note = (f"ignored {counted(len(whole.ops) - len(ops), 'blank unchanged line')} at the edge of the "
                         "change, which the file does not have")
                 if whole is trimmed:
-                    note += f", and {hunk.trailing_assumed} trailing line(s) without a diff prefix"
+                    note += f", and {counted(hunk.trailing_assumed, 'trailing line')} without a diff prefix"
                 yield replace(whole, ops=ops), note
 
 
@@ -402,7 +402,7 @@ def _repaired_place(index: FileIndex, hunk: Hunk, options: Options) -> tuple[Mat
         if shorter is not None:
             retry = locate(index, shorter, options)
             if isinstance(retry, Match):
-                return retry, shorter, f"ignored {hunk.trailing_assumed} trailing line(s) without a diff prefix", "extra_lines"
+                return retry, shorter, f"ignored {counted(hunk.trailing_assumed, 'trailing line')} without a diff prefix", "extra_lines"
     if isinstance(result, Miss) and result.reason == "not_found":
         for shorter, left_out in _without_blank_edges(hunk):
             retry = locate(index, shorter, options)

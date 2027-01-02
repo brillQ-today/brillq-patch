@@ -18,7 +18,7 @@ from dataclasses import dataclass, field
 from pathlib import PurePosixPath
 
 from .match import WORD, FileIndex, shared
-from .model import Hunk, Op
+from .model import Hunk, Op, counted
 from .normalize import character_class, restore_plain
 
 NAMES = {"quote": "typographic quotes", "dash": "typographic dashes", "space": "non-breaking spaces",
@@ -231,11 +231,12 @@ def settle(hunk: Hunk, window: list[str], added: list[str | None], index: FileIn
             repairs.add("characters")
         result.lines.append(line)
     if plain_again:
-        result.notes.append(f"plain characters restored in {plain_again} added line(s) (the patch arrived with typographic ones)")
+        result.notes.append(f"plain characters restored in {counted(plain_again, 'added line')} (the patch arrived with typographic ones)")
     if as_in_file:
-        result.notes.append(f"{as_in_file} added line(s) keep the typographic characters of the line they replace")
+        result.notes.append("1 added line keeps the typographic characters of the line it replaces" if as_in_file == 1
+                            else f"{as_in_file} added lines keep the typographic characters of the lines they replace")
     for kind, count in kept.items():
-        result.notes.append(f"{count} added line(s) contain {NAMES[kind]}, which the file uses nowhere else; they are written as sent")
+        result.notes.append(f"{counted(count, 'added line')} with {NAMES[kind]}, which the file uses nowhere else, written as sent")
     return result
 
 
@@ -267,12 +268,12 @@ def settle_new(lines: list[str], name: str | None, known: Evidence) -> Settled:
         result.repairs.add("indentation")
     restored = sum(_without(line, plain - {MARGIN}) != line for line in lines)
     if restored:
-        result.notes.append(f"plain characters restored in {restored} line(s) (the patch arrived with typographic ones)")
+        result.notes.append(f"plain characters restored in {counted(restored, 'line')} (the patch arrived with typographic ones)")
         result.repairs.add("characters")
     for kind in sorted(sent - plain - {MARGIN}):
         kept = sum(any(character_class(char) == kind for char in line if restore_plain(char) is not None) for line in lines)
         if kind == "space" or (kind not in intact and not (kind == "invisible" and all(map(_joins, lines)))):
-            result.notes.append(f"{kept} line(s) contain {NAMES[kind]}; they are written as sent")
+            result.notes.append(f"{counted(kept, 'line')} with {NAMES[kind]}, written as sent")
     return result
 
 

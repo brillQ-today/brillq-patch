@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from .model import NO_DIFFERENCE, FileResult, HunkResult, PatchResult, Reason, Status
+from .model import NO_DIFFERENCE, FileResult, HunkResult, PatchResult, Reason, Status, counted
 
 FIX = {
     Reason.NOT_FOUND: (
@@ -80,7 +80,7 @@ def _file_lines(item: FileResult, written: bool = True, nameless: str = "(no fil
              if (h.status is Status.APPLIED or h.message == NO_DIFFERENCE) and (note := _remark(h))]
     if item.status is Status.APPLIED:
         applied = sum(1 for h in item.hunks if h.status is Status.APPLIED)
-        extra = f", {applied} change(s)" if item.hunks else ""
+        extra = f", {counted(applied, 'change')}" if item.hunks else ""
         verb = "applied" if written else "fits, not written"
         about = [f"  {item.message[0].upper()}{item.message[1:]}."] if item.message else []
         return [f"{name}: {verb} ({item.kind}{extra}).", *about, *notes]
@@ -111,14 +111,14 @@ def render_feedback(result: PatchResult) -> str:
     elif not rejected:
         lines.append("All changes applied." if result.changed else "Nothing to change.")
     elif result.dry_run:
-        lines.append(f"{len(rejected)} of {len(result.files)} file(s) would be rejected.")
+        lines.append(f"{len(rejected)} of {counted(len(result.files), 'file')} would be rejected.")
     elif result.written:
         lines.append(
-            f"{len(rejected)} of {len(result.files)} file(s) rejected; the others were written."
+            f"{len(rejected)} of {counted(len(result.files), 'file')} rejected; the others were written."
         )
     else:
         lines.append(
-            f"{len(rejected)} of {len(result.files)} file(s) rejected. No file was changed, "
+            f"{len(rejected)} of {counted(len(result.files), 'file')} rejected. No file was changed, "
             "because the patch is applied all or nothing."
         )
     for item in result.files:

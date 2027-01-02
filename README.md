@@ -298,7 +298,7 @@ A diff of git also names the version that comes out, in its `index` line. When t
 ## 💬 What the model gets back
 
 ```text
-1 of 1 file(s) rejected. No file was changed, because the patch is applied all or nothing.
+1 of 1 file rejected. No file was changed, because the patch is applied all or nothing.
 src/report.py: rejected.
   change 2 of 3 was not applied: the lines to replace were not found.
     Closest match starts at line 41 (similarity 0.83).

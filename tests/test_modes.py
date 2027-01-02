@@ -215,7 +215,7 @@ def test_without_a_proof_the_characters_stay_and_the_report_says_so():
     change = "--- a/a.txt\n+++ b/a.txt\n@@ -1,2 +1,3 @@\n one\n+a \u201cword\u201d and 10\u00a0km\n two\n"
     result = apply_to_text("one\ntwo\n", change)
     assert result.text == "one\na \u201cword\u201d and 10\u00a0km\ntwo\n"
-    assert "typographic quotes, which the file uses nowhere else; they are written as sent" in result.feedback()
+    assert "typographic quotes, which the file uses nowhere else, written as sent" in result.feedback()
     assert "non-breaking spaces" in result.feedback() and result.hunks[0].confidence == 1.0
     used = apply_to_text("one\ntwo\n\u201cx\u201d 1\u00a0m\n", change)
     assert used.hunks[0].message == ""
@@ -261,8 +261,11 @@ def test_a_changed_line_keeps_the_characters_of_the_file():
     patch = f"--- a/a.txt\n+++ b/a.txt\n@@ -1,2 +1,2 @@\n-{plain}\n+{plain.replace('then', 'go')}\n End.\n"
     result = apply_to_text(text, patch)
     assert result.text == text.replace("then", "go")
-    assert "keep the typographic characters of the line they replace" in result.feedback()
+    assert "1 added line keeps the typographic characters of the line it replaces" in result.feedback()
     assert result.hunks[0].repairs == ("characters",)
+    twice = apply_to_text(text.replace("End.\n", "") * 2, patch.replace(" End.\n", f"-{plain}\n+{plain.replace('then', 'stop')}\n"))
+    assert twice.text == text.replace("End.\n", "").replace("then", "go") + text.replace("End.\n", "").replace("then", "stop")
+    assert "2 added lines keep the typographic characters of the lines they replace" in twice.feedback()
     other = patch.replace(f"+{plain.replace('then', 'go')}", '+Something "else" altogether.')
     assert apply_to_text(text, other).text == 'Something "else" altogether.\nEnd.\n'
 
@@ -272,7 +275,7 @@ def test_joiners_that_a_script_needs_stay():
     patch = f"--- a/a.txt\n+++ b/a.txt\n@@ -1,2 +1,4 @@\n one\n+{family} and \u0645\u06cc\u200c\u062e\n+a\u200db\n two\n"
     result = apply_to_text("one\ntwo\n", patch)
     assert family in result.text and "a\u200db" in result.text
-    assert result.feedback().count("invisible characters") == 1 and "1 added line(s) contain invisible" in result.feedback()
+    assert result.feedback().count("invisible characters") == 1 and "1 added line with invisible" in result.feedback()
 
 
 # --------------------------------------------------------------------------- links, submodules, moves

@@ -57,7 +57,7 @@ def test_feedback_says_what_was_left_as_it_is(project):
         "         return 0\n     return '%04d' % date.year\n"
     )
     text = apply_to_dir(project, patch).feedback()
-    assert "date.py: applied (update, 1 change(s))." in text
+    assert "date.py: applied (update, 1 change)." in text
     assert ("change 1 of 1: fits at line 1 with confidence 0.95 (repaired: words in unchanged lines); "
             "left line 4 as it is, although the patch shows it differently.") in text
 
